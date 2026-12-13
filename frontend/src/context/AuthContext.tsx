@@ -14,6 +14,7 @@ import {
     DEFAULT_API_URL,
     type ApiClient
 } from '../services/apiClient';
+import { useRealtime } from './RealtimeContext';
 import type { PermissionMatrixRow, User } from '../types/domain';
 
 const STORAGE_USER_KEY = 'itanium-slot:user';
@@ -74,6 +75,7 @@ function saveStoredUser(user: User | null)
 
 export function AuthProvider({ children }: { children: ReactNode })
 {
+    const { subscribe } = useRealtime();
     const [user, setUser] = useState<User | null>(loadStoredUser);
     const [permissionMatrix, setPermissionMatrix] = useState<PermissionMatrixRow[]>([]);
     const [openRequestCount, setOpenRequestCount] = useState<number>(0);
@@ -178,6 +180,21 @@ export function AuthProvider({ children }: { children: ReactNode })
     {
         void refreshOpenRequestsCount();
     }, [refreshOpenRequestsCount]);
+
+    useEffect(() =>
+    {
+        return subscribe(['requests:changed', 'users:changed'], (msg) =>
+        {
+            if (msg.type === 'requests:changed')
+            {
+                void refreshOpenRequestsCount();
+            }
+            if (msg.type === 'users:changed' && user && msg.userId === user.id)
+            {
+                void refreshUser();
+            }
+        });
+    }, [subscribe, refreshOpenRequestsCount, refreshUser, user]);
 
     const loginAsUser = useCallback((nextUser: User) =>
     {

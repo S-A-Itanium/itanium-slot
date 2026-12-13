@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ArrowLeftIcon, CheckIcon, RefreshIcon, XIcon } from '../components/Icons';
 import { useAuth } from '../context/AuthContext';
+import { useRealtime } from '../context/RealtimeContext';
 import {
     formatDateTime,
     formatTimeShort,
@@ -19,6 +20,7 @@ type RequestFilterTab = 'Open' | 'Closed' | 'Aproved' | 'Declined';
 export function RequestsPage()
 {
     const { api, user, refreshOpenRequestsCount } = useAuth();
+    const { subscribe } = useRealtime();
     const isSecretary = user?.role === 'Secretary';
 
     const [activeTab, setActiveTab] = useState<RequestFilterTab>('Open');
@@ -36,30 +38,64 @@ export function RequestsPage()
     const [error, setError] = useState<string | null>(null);
     const [feedback, setFeedback] = useState<string | null>(null);
 
-    const loadRequests = useCallback(async () =>
-    {
-        setLoading(true);
-        setError(null);
-        try
+    const loadRequests = useCallback(
+        async (silent = false) =>
         {
-            const list = await api.listReservationRequests();
-            setRequests(list);
-            await refreshOpenRequestsCount();
-        }
-        catch (err)
-        {
-            setError(err instanceof Error ? err.message : 'Failed to load requests.');
-        }
-        finally
-        {
-            setLoading(false);
-        }
-    }, [api, refreshOpenRequestsCount]);
+            if (!silent) setLoading(true);
+            setError(null);
+            try
+            {
+                const list = await api.listReservationRequests();
+                setRequests(list);
+                await refreshOpenRequestsCount();
+            }
+            catch (err)
+            {
+                if (!silent)
+                {
+                    setError(
+                        err instanceof Error ? err.message : 'Failed to load requests.'
+                    );
+                }
+            }
+            finally
+            {
+                if (!silent) setLoading(false);
+            }
+        },
+        [api, refreshOpenRequestsCount]
+    );
 
     useEffect(() =>
     {
-        void loadRequests();
+        void loadRequests(false);
     }, [loadRequests]);
+
+    useEffect(() =>
+    {
+        return subscribe(
+            ['requests:changed', 'reservations:changed', 'resources:changed'],
+            () =>
+            {
+                void loadRequests(true);
+                if (selectedDetail)
+                {
+                    void Promise.all([
+                        api.getReservationRequest(selectedDetail.id),
+                        api.listResources(),
+                        api.listReservations({ status: 'Aproved' })
+                    ])
+                        .then(([detail, resList, approved]) =>
+                        {
+                            setSelectedDetail(detail);
+                            setResources(resList);
+                            setApprovedReservations(approved);
+                        })
+                        .catch(() => undefined);
+                }
+            }
+        );
+    }, [subscribe, loadRequests, selectedDetail, api]);
 
     const openDetail = async (id: number) =>
     {

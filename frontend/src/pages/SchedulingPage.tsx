@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PlusIcon, RefreshIcon, TrashIcon } from '../components/Icons';
 import { useAuth } from '../context/AuthContext';
+import { useRealtime } from '../context/RealtimeContext';
 import {
     formatOrdinalPeriod,
     formatTimeShort,
@@ -23,6 +24,7 @@ const STANDARD_PERIODS = [
 export function SchedulingPage()
 {
     const { api, user } = useAuth();
+    const { subscribe } = useRealtime();
     const isAdmin = user?.role === 'Administrator';
 
     const [classPeriods, setClassPeriods] = useState<ClassPeriod[]>([]);
@@ -58,6 +60,14 @@ export function SchedulingPage()
     {
         void loadData();
     }, [loadData]);
+
+    useEffect(() =>
+    {
+        return subscribe(['scheduling:changed'], () =>
+        {
+            void loadData();
+        });
+    }, [subscribe, loadData]);
 
     const handleCreateClassPeriod = async (e: FormEvent) =>
     {

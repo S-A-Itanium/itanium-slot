@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 
 import { prisma } from '../database.js';
+import { broadcastRealtime } from '../realtime.js';
 import { parsePositiveIntId } from '../utils.js';
 
 type AllocationQuery = {
@@ -102,7 +103,7 @@ const allocationsRoutes: FastifyPluginAsync = async (app) =>
             const roomId = parsePositiveIntId(request.params.roomId, 'roomId');
             const outOfServiceCount = request.body.out_of_service_count ?? 0;
 
-            return prisma.external_resource_room.upsert({
+            const saved = await prisma.external_resource_room.upsert({
                 where: {
                     external_resource_id_room_id: {
                         external_resource_id: externalResourceId,
@@ -120,6 +121,15 @@ const allocationsRoutes: FastifyPluginAsync = async (app) =>
                     out_of_service_count: outOfServiceCount
                 }
             });
+
+            broadcastRealtime({
+                type: 'resources:changed',
+                action: 'allocation_updated',
+                resourceId: externalResourceId,
+                roomId
+            });
+
+            return saved;
         }
     );
 
@@ -140,6 +150,13 @@ const allocationsRoutes: FastifyPluginAsync = async (app) =>
                         room_id: roomId
                     }
                 }
+            });
+
+            broadcastRealtime({
+                type: 'resources:changed',
+                action: 'allocation_deleted',
+                resourceId: externalResourceId,
+                roomId
             });
 
             return reply.code(204).send();
@@ -218,7 +235,7 @@ const allocationsRoutes: FastifyPluginAsync = async (app) =>
             const roomId = parsePositiveIntId(request.params.roomId, 'roomId');
             const outOfServiceCount = request.body.out_of_service_count ?? 0;
 
-            return prisma.internal_resource_room.upsert({
+            const saved = await prisma.internal_resource_room.upsert({
                 where: {
                     internal_resource_id_room_id: {
                         internal_resource_id: internalResourceId,
@@ -236,6 +253,15 @@ const allocationsRoutes: FastifyPluginAsync = async (app) =>
                     out_of_service_count: outOfServiceCount
                 }
             });
+
+            broadcastRealtime({
+                type: 'resources:changed',
+                action: 'allocation_updated',
+                resourceId: internalResourceId,
+                roomId
+            });
+
+            return saved;
         }
     );
 
@@ -256,6 +282,13 @@ const allocationsRoutes: FastifyPluginAsync = async (app) =>
                         room_id: roomId
                     }
                 }
+            });
+
+            broadcastRealtime({
+                type: 'resources:changed',
+                action: 'allocation_deleted',
+                resourceId: internalResourceId,
+                roomId
             });
 
             return reply.code(204).send();

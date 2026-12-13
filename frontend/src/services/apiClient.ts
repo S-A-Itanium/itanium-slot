@@ -184,6 +184,9 @@ export function createApiClient(baseUrl: string = DEFAULT_API_URL)
         health: () =>
             request<{ status: string }>(baseUrl, '/health'),
 
+        getServerTime: () =>
+            request<{ serverTime: string }>(baseUrl, '/api/time'),
+
         getMeta: () => request<MetaResponse>(baseUrl, '/api/meta'),
 
         getPermissionMatrix: () =>

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 
 import { useAuth } from '../context/AuthContext';
+import { useRealtime } from '../context/RealtimeContext';
 import {
     CalendarIcon,
     ClockIcon,
@@ -33,6 +34,7 @@ export function AppShell({
 }: AppShellProps)
 {
     const { user, openRequestCount, logout } = useAuth();
+    const { connected, serverDate, serverTimeStr } = useRealtime();
     const [menuOpen, setMenuOpen] = useState(false);
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
@@ -102,6 +104,26 @@ export function AppShell({
                     <div>
                         <h1 className="brand-title">Itanium Slot</h1>
                         <div className="brand-sub">University Resources</div>
+                        <div
+                            className="row-gap"
+                            style={{ marginTop: 6, fontSize: '0.72rem' }}
+                        >
+                            <span
+                                style={{
+                                    width: 7,
+                                    height: 7,
+                                    borderRadius: '50%',
+                                    background: connected
+                                        ? 'var(--success)'
+                                        : 'var(--warning)',
+                                    display: 'inline-block'
+                                }}
+                            />
+                            <span className="muted">
+                                {connected ? 'Live' : 'Syncing'} · {serverDate}{' '}
+                                {serverTimeStr.slice(0, 5)}
+                            </span>
+                        </div>
                     </div>
                     <button
                         type="button"

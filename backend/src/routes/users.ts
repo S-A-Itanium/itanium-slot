@@ -3,6 +3,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { USER_ROLES, type UserRole } from '../constants.js';
 import { prisma } from '../database.js';
 import { HttpError } from '../db-errors.js';
+import { broadcastRealtime } from '../realtime.js';
 import { hashPassword, parsePositiveIntId, verifyPassword } from '../utils.js';
 
 type LoginBody = {
@@ -152,6 +153,12 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
             select: USER_PUBLIC_SELECT
         });
 
+        broadcastRealtime({
+            type: 'users:changed',
+            action: 'created',
+            userId: user.id
+        });
+
         return reply.code(201).send(user);
     });
 
@@ -183,7 +190,7 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
             throw new HttpError(400, 'Email cannot be empty.');
         }
 
-        return prisma.app_user.update({
+        const updated = await prisma.app_user.update({
             where: { id },
             data: {
                 ...(request.body.name !== undefined ? { name: request.body.name.trim() } : {}),
@@ -195,12 +202,25 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
             },
             select: USER_PUBLIC_SELECT
         });
+
+        broadcastRealtime({
+            type: 'users:changed',
+            action: 'updated',
+            userId: updated.id
+        });
+
+        return updated;
     });
 
     app.delete<{ Params: IdParams }>('/api/users/:id', async (request, reply) =>
     {
         const id = parsePositiveIntId(request.params.id);
         await prisma.app_user.delete({ where: { id } });
+        broadcastRealtime({
+            type: 'users:changed',
+            action: 'deleted',
+            userId: id
+        });
         return reply.code(204).send();
     });
 };

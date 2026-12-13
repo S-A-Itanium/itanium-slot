@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 
+import { useRealtime } from '../context/RealtimeContext';
 import {
     formatOrdinalPeriod,
     formatTimeShort,
-    toIsoDateLocal,
     type ClassPeriod
 } from '../types/domain';
 
@@ -18,6 +18,7 @@ type PeriodMatrixGridProps = {
     selectedSlotsMap: Record<string, SelectedPeriodSlot>;
     onToggleSlot: (date: string, classPeriod: ClassPeriod) => void;
     initialDate?: string;
+    lockPastSlots?: boolean;
 };
 
 function addDaysIso(isoDate: string, deltaDays: number): string
@@ -54,11 +55,13 @@ export function PeriodMatrixGrid({
     classPeriods,
     selectedSlotsMap,
     onToggleSlot,
-    initialDate
+    initialDate,
+    lockPastSlots = true
 }: PeriodMatrixGridProps)
 {
+    const { serverDate, serverTimeStr } = useRealtime();
     const [anchorDate, setAnchorDate] = useState<string>(
-        () => initialDate ?? toIsoDateLocal(new Date())
+        () => initialDate ?? serverDate
     );
     const [includeWeekend, setIncludeWeekend] = useState(false);
 
@@ -110,7 +113,7 @@ export function PeriodMatrixGrid({
                     <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => setAnchorDate(toIsoDateLocal(new Date()))}
+                        onClick={() => setAnchorDate(serverDate)}
                     >
                         This Week
                     </button>
@@ -136,9 +139,16 @@ export function PeriodMatrixGrid({
                             <th aria-label="Period" />
                             {weekDates.map((d) => {
                                 const info = formatDayColumn(d);
+                                const isToday = d === serverDate;
                                 return (
-                                    <th key={d}>
-                                        <div>{info.weekday}</div>
+                                    <th
+                                        key={d}
+                                        style={isToday ? { color: '#93c5fd' } : undefined}
+                                    >
+                                        <div>
+                                            {info.weekday}
+                                            {isToday ? ' · Today' : ''}
+                                        </div>
                                         <div className="period-matrix-day-sub">
                                             {info.dateLabel}
                                         </div>
@@ -160,20 +170,48 @@ export function PeriodMatrixGrid({
                                 {weekDates.map((d) => {
                                     const key = `${d}|${cp.id}`;
                                     const selected = Boolean(selectedSlotsMap[key]);
+                                    const isPast =
+                                        d < serverDate ||
+                                        (d === serverDate &&
+                                            cp.end_time <= serverTimeStr);
+                                    const isCurrent =
+                                        d === serverDate &&
+                                        cp.start_time <= serverTimeStr &&
+                                        serverTimeStr < cp.end_time;
+                                    const disabled = lockPastSlots && isPast && !selected;
+
                                     return (
                                         <td key={key}>
                                             <button
                                                 type="button"
+                                                disabled={disabled}
                                                 className={`period-matrix-cell-btn${
                                                     selected ? ' selected' : ''
+                                                }${isCurrent ? ' current' : ''}${
+                                                    isPast ? ' past' : ''
                                                 }`}
                                                 aria-pressed={selected}
+                                                title={
+                                                    isCurrent
+                                                        ? 'In progress right now (server time)'
+                                                        : isPast
+                                                          ? 'This period has already ended'
+                                                          : `${formatOrdinalPeriod(
+                                                                idx
+                                                            )} · ${d}`
+                                                }
                                                 aria-label={`${formatOrdinalPeriod(
                                                     idx
                                                 )} period on ${d}`}
                                                 onClick={() => onToggleSlot(d, cp)}
                                             >
-                                                {selected ? 'x' : ''}
+                                                {selected
+                                                    ? 'x'
+                                                    : isCurrent
+                                                      ? 'Now'
+                                                      : isPast
+                                                        ? '—'
+                                                        : ''}
                                             </button>
                                         </td>
                                     );

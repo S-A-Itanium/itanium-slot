@@ -10,6 +10,7 @@ import {
     UserIcon
 } from '../components/Icons';
 import { useAuth } from '../context/AuthContext';
+import { useRealtime } from '../context/RealtimeContext';
 import {
     ROLE_PLURAL_LABELS,
     USER_ROLES,
@@ -25,6 +26,7 @@ type FormMode =
 export function AccountsPage()
 {
     const { api, user: currentUser, refreshUser } = useAuth();
+    const { subscribe } = useRealtime();
 
     const [users, setUsers] = useState<User[]>([]);
     const [loading, setLoading] = useState(true);
@@ -66,6 +68,14 @@ export function AccountsPage()
     {
         void loadUsers();
     }, [loadUsers]);
+
+    useEffect(() =>
+    {
+        return subscribe(['users:changed'], () =>
+        {
+            void loadUsers();
+        });
+    }, [subscribe, loadUsers]);
 
     const openCreate = () =>
     {

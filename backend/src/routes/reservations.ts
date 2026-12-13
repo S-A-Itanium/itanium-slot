@@ -8,6 +8,7 @@ import {
 } from '../constants.js';
 import { prisma, type DbClient } from '../database.js';
 import { HttpError } from '../db-errors.js';
+import { broadcastRealtime } from '../realtime.js';
 import { formatDateOnly, formatTimeOnly, parsePositiveIntId } from '../utils.js';
 
 type IdParams = {
@@ -313,6 +314,19 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
             return fetchRequestWithReservations(tx, createdReq.id);
         });
 
+        broadcastRealtime({
+            type: 'requests:changed',
+            action: 'created',
+            requestId: created.id,
+            requesterId,
+            status: created.status
+        });
+        broadcastRealtime({
+            type: 'reservations:changed',
+            action: 'created',
+            userId: requesterId
+        });
+
         return reply.code(201).send(created);
     });
 
@@ -341,7 +355,7 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
         {
             const id = parsePositiveIntId(request.params.id);
 
-            return prisma.$transaction(async (tx) =>
+            const updated = await prisma.$transaction(async (tx) =>
             {
                 await tx.reservation_request.update({
                     where: { id },
@@ -354,6 +368,21 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
 
                 return fetchRequestWithReservations(tx, id);
             });
+
+            broadcastRealtime({
+                type: 'requests:changed',
+                action: 'answered',
+                requestId: updated.id,
+                requesterId: updated.requester_id,
+                status: updated.status
+            });
+            broadcastRealtime({
+                type: 'reservations:changed',
+                action: 'updated',
+                userId: updated.requester_id
+            });
+
+            return updated;
         }
     );
 
@@ -361,6 +390,15 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
         await prisma.reservation_request.delete({ where: { id } });
+        broadcastRealtime({
+            type: 'requests:changed',
+            action: 'deleted',
+            requestId: id
+        });
+        broadcastRealtime({
+            type: 'reservations:changed',
+            action: 'deleted'
+        });
         return reply.code(204).send();
     });
 
@@ -457,6 +495,14 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
             return fetchReservation(tx, reservationId);
         });
 
+        broadcastRealtime({
+            type: 'reservations:changed',
+            action: 'created',
+            reservationId: created.id,
+            resourceId: created.resource_id,
+            userId: created.user_id
+        });
+
         return reply.code(201).send(created);
     });
 
@@ -482,7 +528,7 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
             BigInt(pid)
         );
 
-        return prisma.$transaction(async (tx) =>
+        const updated = await prisma.$transaction(async (tx) =>
         {
             const existing = await tx.reservation.findUnique({
                 where: { id },
@@ -510,6 +556,16 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
 
             return fetchReservation(tx, id);
         });
+
+        broadcastRealtime({
+            type: 'reservations:changed',
+            action: 'periods_replaced',
+            reservationId: updated.id,
+            resourceId: updated.resource_id,
+            userId: updated.user_id
+        });
+
+        return updated;
     });
 
     app.patch<{ Params: IdParams; Body: UpdateReservationStatusBody }>(
@@ -530,7 +586,7 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
         {
             const id = parsePositiveIntId(request.params.id);
 
-            return prisma.$transaction(async (tx) =>
+            const updated = await prisma.$transaction(async (tx) =>
             {
                 await tx.reservation.update({
                     where: { id },
@@ -539,6 +595,16 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
 
                 return fetchReservation(tx, id);
             });
+
+            broadcastRealtime({
+                type: 'reservations:changed',
+                action: 'updated',
+                reservationId: updated.id,
+                resourceId: updated.resource_id,
+                userId: updated.user_id
+            });
+
+            return updated;
         }
     );
 
@@ -546,6 +612,11 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
         await prisma.reservation.delete({ where: { id } });
+        broadcastRealtime({
+            type: 'reservations:changed',
+            action: 'deleted',
+            reservationId: id
+        });
         return reply.code(204).send();
     });
 };

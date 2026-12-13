@@ -8,6 +8,7 @@ import {
 } from '../constants.js';
 import { prisma, type DbClient } from '../database.js';
 import { HttpError } from '../db-errors.js';
+import { broadcastRealtime } from '../realtime.js';
 import { parsePositiveIntId } from '../utils.js';
 
 type CreateRoomBody = {
@@ -390,6 +391,12 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
             return fetchResource(tx, base.id);
         });
 
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'created',
+            resourceId: created.id
+        });
+
         return reply.code(201).send(created);
     });
 
@@ -410,7 +417,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
 
-        return prisma.$transaction(async (tx) =>
+        const updated = await prisma.$transaction(async (tx) =>
         {
             const existing = await fetchResource(tx, id);
             if (existing.resource_type !== 'Room')
@@ -446,6 +453,14 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
             return fetchResource(tx, id);
         });
+
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'updated',
+            resourceId: id
+        });
+
+        return updated;
     });
 
     app.post<{ Body: CreateInternalBody }>('/api/resources/internal', {
@@ -481,6 +496,12 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
             return fetchResource(tx, base.id);
         });
 
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'created',
+            resourceId: created.id
+        });
+
         return reply.code(201).send(created);
     });
 
@@ -499,7 +520,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
 
-        return prisma.$transaction(async (tx) =>
+        const updated = await prisma.$transaction(async (tx) =>
         {
             const existing = await fetchResource(tx, id);
             if (existing.resource_type !== 'InternalResource')
@@ -520,6 +541,14 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
             return fetchResource(tx, id);
         });
+
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'updated',
+            resourceId: id
+        });
+
+        return updated;
     });
 
     app.post<{ Body: CreateExternalBody }>('/api/resources/external', {
@@ -562,6 +591,12 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
             return fetchResource(tx, base.id);
         });
 
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'created',
+            resourceId: created.id
+        });
+
         return reply.code(201).send(created);
     });
 
@@ -583,7 +618,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
 
-        return prisma.$transaction(async (tx) =>
+        const updated = await prisma.$transaction(async (tx) =>
         {
             const existing = await fetchResource(tx, id);
             if (existing.resource_type !== 'ExternalResource')
@@ -626,12 +661,25 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
             return fetchResource(tx, id);
         });
+
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'updated',
+            resourceId: id
+        });
+
+        return updated;
     });
 
     app.delete<{ Params: IdParams }>('/api/resources/:id', async (request, reply) =>
     {
         const id = parsePositiveIntId(request.params.id);
         await prisma.resource.delete({ where: { id } });
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'deleted',
+            resourceId: id
+        });
         return reply.code(204).send();
     });
 };

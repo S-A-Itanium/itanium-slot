@@ -6,6 +6,7 @@ import {
     type SelectedPeriodSlot
 } from '../components/PeriodMatrixGrid';
 import { useAuth } from '../context/AuthContext';
+import { useRealtime } from '../context/RealtimeContext';
 import {
     formatTimeShort,
     getAccessForRole,
@@ -37,6 +38,7 @@ export function CreateReservationWizard({
 }: CreateReservationWizardProps)
 {
     const { api, user, permissionMatrix, refreshOpenRequestsCount } = useAuth();
+    const { serverDate, serverTimeStr, subscribe } = useRealtime();
 
     const [step, setStep] = useState<1 | 2>(1);
     const [classPeriods, setClassPeriods] = useState<ClassPeriod[]>([]);
@@ -64,55 +66,97 @@ export function CreateReservationWizard({
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const loadWizardData = useCallback(async () =>
-    {
-        setLoading(true);
-        setError(null);
-        try
-        {
-            const [cps, sps, resList, intAllocs, approved, usersList] =
-                await Promise.all([
-                    api.listClassPeriods(),
-                    api.listScheduledPeriods(),
-                    api.listResources(),
-                    api.listInternalAllocations(),
-                    api.listReservations({ status: 'Aproved' }),
-                    user?.role === 'Administrator' ? api.listUsers() : Promise.resolve([])
-                ]);
+    const [liveNotice, setLiveNotice] = useState<string | null>(null);
 
-            setClassPeriods(cps);
-            setScheduledPeriods(sps);
-            setResources(resList);
-            setInternalAllocations(intAllocs);
-            setApprovedReservations(approved);
-            if (user?.role === 'Administrator')
+    const loadWizardData = useCallback(
+        async (silent = false) =>
+        {
+            if (!silent)
             {
-                setAllUsers(usersList);
-                const firstBookable = usersList.find((u) => u.role !== 'Administrator');
-                if (firstBookable)
+                setLoading(true);
+            }
+            setError(null);
+            try
+            {
+                const [cps, sps, resList, intAllocs, approved, usersList] =
+                    await Promise.all([
+                        api.listClassPeriods(),
+                        api.listScheduledPeriods(),
+                        api.listResources(),
+                        api.listInternalAllocations(),
+                        api.listReservations({ status: 'Aproved' }),
+                        user?.role === 'Administrator'
+                            ? api.listUsers()
+                            : Promise.resolve([])
+                    ]);
+
+                setClassPeriods(cps);
+                setScheduledPeriods(sps);
+                setResources(resList);
+                setInternalAllocations(intAllocs);
+                setApprovedReservations(approved);
+                if (user?.role === 'Administrator')
                 {
-                    setOnBehalfUserId((prev) =>
-                        prev === user.id ? firstBookable.id : prev
+                    setAllUsers(usersList);
+                    const firstBookable = usersList.find(
+                        (u) => u.role !== 'Administrator'
+                    );
+                    if (firstBookable)
+                    {
+                        setOnBehalfUserId((prev) =>
+                            prev === user.id ? firstBookable.id : prev
+                        );
+                    }
+                }
+            }
+            catch (err)
+            {
+                if (!silent)
+                {
+                    setError(
+                        err instanceof Error
+                            ? err.message
+                            : 'Failed to load scheduling data.'
                     );
                 }
             }
-        }
-        catch (err)
-        {
-            setError(
-                err instanceof Error ? err.message : 'Failed to load scheduling data.'
-            );
-        }
-        finally
-        {
-            setLoading(false);
-        }
-    }, [api, user]);
+            finally
+            {
+                if (!silent)
+                {
+                    setLoading(false);
+                }
+            }
+        },
+        [api, user]
+    );
 
     useEffect(() =>
     {
-        void loadWizardData();
+        void loadWizardData(false);
     }, [loadWizardData]);
+
+    useEffect(() =>
+    {
+        return subscribe(
+            [
+                'reservations:changed',
+                'requests:changed',
+                'resources:changed',
+                'scheduling:changed'
+            ],
+            () =>
+            {
+                void loadWizardData(true);
+                if (step === 2)
+                {
+                    setLiveNotice(
+                        'Availability updated in real time based on recent changes.'
+                    );
+                }
+            }
+        );
+    }, [subscribe, loadWizardData, step]);
 
     const effectiveUser: User | null = useMemo(() =>
     {
@@ -261,6 +305,42 @@ export function CreateReservationWizard({
         selectedSlots,
         approvedReservations
     ]);
+
+    const hasExpiredSelectedSlots = useMemo(
+        () =>
+            selectedSlots.some(
+                (s) =>
+                    s.date < serverDate ||
+                    (s.date === serverDate && s.classPeriod.end_time <= serverTimeStr)
+            ),
+        [selectedSlots, serverDate, serverTimeStr]
+    );
+
+    // Prune any checked resource that became unavailable via real-time update
+    useEffect(() =>
+    {
+        setSelectedResources((prev) =>
+        {
+            let changed = false;
+            const next: Record<number, number> = {};
+            for (const [idStr, qty] of Object.entries(prev))
+            {
+                const id = Number(idStr);
+                const st = availabilityMap.get(id);
+                if (st && (st.kind === 'DIRECT' || st.kind === 'REQUEST'))
+                {
+                    const clamped = Math.min(qty, st.freeUnits);
+                    if (clamped !== qty) changed = true;
+                    next[id] = clamped;
+                }
+                else
+                {
+                    changed = true;
+                }
+            }
+            return changed ? next : prev;
+        });
+    }, [availabilityMap]);
 
     const toggleSelectResource = (res: Resource, status: AvailabilityStatus) =>
     {
@@ -477,6 +557,28 @@ export function CreateReservationWizard({
             {error ? (
                 <div className="alert alert-error" style={{ marginBottom: 16 }}>
                     <span>{error}</span>
+                </div>
+            ) : null}
+
+            {liveNotice ? (
+                <div className="alert alert-info" style={{ marginBottom: 16 }}>
+                    <span>{liveNotice}</span>
+                    <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setLiveNotice(null)}
+                    >
+                        Dismiss
+                    </button>
+                </div>
+            ) : null}
+
+            {hasExpiredSelectedSlots ? (
+                <div className="alert alert-warning" style={{ marginBottom: 16 }}>
+                    <span>
+                        One or more selected periods have already ended based on server
+                        time. Unselect past slots before confirming.
+                    </span>
                 </div>
             ) : null}
 

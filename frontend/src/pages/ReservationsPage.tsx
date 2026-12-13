@@ -8,6 +8,7 @@ import {
     type SelectedPeriodSlot
 } from '../components/PeriodMatrixGrid';
 import { useAuth } from '../context/AuthContext';
+import { useRealtime } from '../context/RealtimeContext';
 import {
     formatDateTime,
     formatTimeShort,
@@ -24,9 +25,46 @@ import { CreateReservationWizard } from './CreateReservationWizard';
 
 type ReservationsTab = 'my' | 'my_requests' | 'all';
 
+type TimeFilter = 'ALL' | 'IN_PROGRESS' | 'UPCOMING' | 'COMPLETED';
+
+function getReservationTiming(
+    res: Reservation,
+    serverDate: string,
+    serverTimeStr: string
+): 'IN_PROGRESS' | 'UPCOMING' | 'COMPLETED'
+{
+    if (res.scheduled_periods.length === 0) return 'UPCOMING';
+
+    let hasActive = false;
+    let hasFuture = false;
+    for (const sp of res.scheduled_periods)
+    {
+        if (
+            sp.period_date === serverDate &&
+            sp.start_time <= serverTimeStr &&
+            serverTimeStr < sp.end_time
+        )
+        {
+            hasActive = true;
+        }
+        else if (
+            sp.period_date > serverDate ||
+            (sp.period_date === serverDate && sp.start_time > serverTimeStr)
+        )
+        {
+            hasFuture = true;
+        }
+    }
+
+    if (hasActive && res.status === 'Aproved') return 'IN_PROGRESS';
+    if (hasActive || hasFuture) return 'UPCOMING';
+    return 'COMPLETED';
+}
+
 export function ReservationsPage()
 {
     const { api, user, refreshOpenRequestsCount } = useAuth();
+    const { serverDate, serverTimeStr, subscribe } = useRealtime();
     const isAdmin = user?.role === 'Administrator';
     const isSecretary = user?.role === 'Secretary';
 
@@ -42,6 +80,7 @@ export function ReservationsPage()
     const [feedback, setFeedback] = useState<string | null>(null);
 
     const [statusFilter, setStatusFilter] = useState<ReservationStatus | 'ALL'>('ALL');
+    const [timeFilter, setTimeFilter] = useState<TimeFilter>('ALL');
     const [search, setSearch] = useState('');
 
     // Delete confirmation
@@ -60,39 +99,69 @@ export function ReservationsPage()
     const [savingPeriods, setSavingPeriods] = useState(false);
     const [editPeriodsError, setEditPeriodsError] = useState<string | null>(null);
 
-    const loadData = useCallback(async () =>
-    {
-        if (!user) return;
-        setLoading(true);
-        setError(null);
-        try
+    const loadData = useCallback(
+        async (silent = false) =>
         {
-            const [resList, reqList] = await Promise.all([
-                tab === 'all'
-                    ? api.listReservations()
-                    : api.listReservations({ userId: user.id }),
-                api.listReservationRequests({ requesterId: user.id })
-            ]);
-            setReservations(resList);
-            setMyRequests(reqList);
-        }
-        catch (err)
-        {
-            setError(err instanceof Error ? err.message : 'Failed to load reservations.');
-        }
-        finally
-        {
-            setLoading(false);
-        }
-    }, [api, user, tab]);
+            if (!user) return;
+            if (!silent)
+            {
+                setLoading(true);
+            }
+            setError(null);
+            try
+            {
+                const [resList, reqList] = await Promise.all([
+                    tab === 'all'
+                        ? api.listReservations()
+                        : api.listReservations({ userId: user.id }),
+                    api.listReservationRequests({ requesterId: user.id })
+                ]);
+                setReservations(resList);
+                setMyRequests(reqList);
+            }
+            catch (err)
+            {
+                if (!silent)
+                {
+                    setError(
+                        err instanceof Error
+                            ? err.message
+                            : 'Failed to load reservations.'
+                    );
+                }
+            }
+            finally
+            {
+                if (!silent)
+                {
+                    setLoading(false);
+                }
+            }
+        },
+        [api, user, tab]
+    );
 
     useEffect(() =>
     {
         if (!creating)
         {
-            void loadData();
+            void loadData(false);
         }
     }, [loadData, creating]);
+
+    useEffect(() =>
+    {
+        return subscribe(
+            ['reservations:changed', 'requests:changed', 'resources:changed'],
+            () =>
+            {
+                if (!creating)
+                {
+                    void loadData(true);
+                }
+            }
+        );
+    }, [subscribe, loadData, creating]);
 
     const openEditPeriods = async (res: Reservation) =>
     {
@@ -244,6 +313,11 @@ export function ReservationsPage()
         return reservations.filter((r) =>
         {
             if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+            if (timeFilter !== 'ALL')
+            {
+                const timing = getReservationTiming(r, serverDate, serverTimeStr);
+                if (timing !== timeFilter) return false;
+            }
             if (!q) return true;
             return (
                 r.resource_name.toLowerCase().includes(q) ||
@@ -251,7 +325,7 @@ export function ReservationsPage()
                 r.scheduled_periods.some((p) => p.period_date.includes(q))
             );
         });
-    }, [reservations, statusFilter, search]);
+    }, [reservations, statusFilter, timeFilter, serverDate, serverTimeStr, search]);
 
     if (creating)
     {
@@ -404,6 +478,19 @@ export function ReservationsPage()
                             <option value="AwaitingAproval">Awaiting Approval</option>
                             <option value="Declined">Declined</option>
                         </select>
+                        <select
+                            className="select"
+                            style={{ width: 'auto', padding: '7px 10px' }}
+                            value={timeFilter}
+                            onChange={(e) =>
+                                setTimeFilter(e.target.value as TimeFilter)
+                            }
+                        >
+                            <option value="ALL">Any Time</option>
+                            <option value="IN_PROGRESS">In Progress Now</option>
+                            <option value="UPCOMING">Upcoming</option>
+                            <option value="COMPLETED">Completed</option>
+                        </select>
                         <input
                             className="input"
                             style={{ width: 220, padding: '7px 10px' }}
@@ -515,6 +602,11 @@ export function ReservationsPage()
                             res.status === 'AwaitingAproval';
                         const canDelete =
                             isAdmin || (user && res.user_id === user.id);
+                        const timing = getReservationTiming(
+                            res,
+                            serverDate,
+                            serverTimeStr
+                        );
 
                         return (
                             <div key={res.id} className="card">
@@ -532,6 +624,13 @@ export function ReservationsPage()
                                             </span>
                                         ) : null}
                                         {renderStatusBadge(res.status)}
+                                        {timing === 'IN_PROGRESS' ? (
+                                            <span className="badge badge-info">
+                                                In Progress
+                                            </span>
+                                        ) : timing === 'COMPLETED' ? (
+                                            <span className="badge">Completed</span>
+                                        ) : null}
                                         {res.reservation_request_id ? (
                                             <span className="badge">
                                                 Request #{res.reservation_request_id}

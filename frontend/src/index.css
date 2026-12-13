@@ -803,6 +803,52 @@ button:disabled {
     background: #c4cad4;
 }
 
+.period-matrix-cell-btn.current {
+    box-shadow: inset 0 0 0 2px #2563eb;
+}
+
+.period-matrix-cell-btn.past {
+    background: #1f2736;
+    color: #64748b;
+    font-size: 0.72rem;
+    font-weight: 500;
+}
+
+.period-matrix-cell-btn.past:hover {
+    background: #252f41;
+}
+
+.period-matrix-cell-btn.past.selected {
+    background: #334155;
+    color: #e2e8f0;
+}
+
+/* Compact Permission Table inside resource rows/cards */
+.perm-mini-table {
+    width: auto;
+    border-collapse: collapse;
+    font-size: 0.76rem;
+    border: 1px solid var(--surface-border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: #0d1118;
+}
+
+.perm-mini-table th,
+.perm-mini-table td {
+    padding: 5px 10px;
+    border: 1px solid var(--surface-border);
+    text-align: center;
+    white-space: nowrap;
+}
+
+.perm-mini-table th {
+    color: var(--text-muted);
+    font-weight: 600;
+    background: var(--surface-raised);
+    font-size: 0.71rem;
+}
+
 .empty-state {
     padding: 36px 20px;
     text-align: center;
