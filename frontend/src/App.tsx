@@ -1,6 +1,6 @@
-import TaskPage from './features/tasks/TaskPage';
+import TesterPage from './features/tester/TesterPage';
 
 export default function App()
 {
-    return <TaskPage />;
+    return <TesterPage />;
 }

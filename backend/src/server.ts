@@ -1,74 +1,86 @@
 import 'dotenv/config';
 
-import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import Fastify from 'fastify';
 
-import { prisma } from './database.js';
-import tasksRoutes from './routes/tasks.js';
+import { checkConnection, prisma } from './database.js';
+import { HttpError, mapDbError } from './db-errors.js';
+import allocationsRoutes from './routes/allocations.js';
+import metaRoutes from './routes/meta.js';
+import reservationsRoutes from './routes/reservations.js';
+import resourcesRoutes from './routes/resources.js';
+import schedulingRoutes from './routes/scheduling.js';
+import usersRoutes from './routes/users.js';
+import { serializeBigInts } from './utils.js';
 
 const app = Fastify({
     logger: true
 });
 
-// Register CORS once, before application routes. The plugin handles OPTIONS
-// preflight requests for every route automatically.
-
-//NEW
 const allowedOrigins = [
     'http://localhost:5173',
     'http://127.0.0.1:5173',
     ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : [])
 ];
-//
 
-/* MODIFIED
 await app.register(cors, {
-    origin: [
-        'http://localhost:5173',
-        'http://127.0.0.1:5173'
-    ],
-    methods: [
-        'GET',
-        'POST',
-        'PATCH',
-        'DELETE',
-        'OPTIONS'
-    ],
-    allowedHeaders: [
-        'Content-Type',
-        'Authorization'
-    ]
-});
-*/
-await app.register(cors, {
-    origin: (origin, cb) => {
-        // Permite peticiones sin origin (como curl/healthchecks), localhost, FRONTEND_URL o cualquier subdominio .amplifyapp.com
-        if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.amplifyapp.com')) {
+    origin: (origin, cb) =>
+    {
+        if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.amplifyapp.com'))
+        {
             cb(null, true);
             return;
         }
         cb(new Error('Not allowed by CORS'), false);
     },
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
 });
-//
 
+app.addHook('preSerialization', async (_request, _reply, payload) =>
+{
+    return serializeBigInts(payload);
+});
 
 app.get('/', async () => ({
-    name: 'React + Fastify + PostgreSQL API',
-    status: 'running'
+    name: 'University Resources API',
+    status: 'running',
+    database: 'PostgreSQL + Prisma ORM 7 (university_resources)'
 }));
 
-app.get('/health', async () => ({
-    status: 'ok'
-}));
+app.get('/health', async (_request, reply) =>
+{
+    try
+    {
+        await checkConnection();
+        return { status: 'ok', database: 'connected' };
+    }
+    catch (error)
+    {
+        return reply.code(503).send({
+            status: 'error',
+            database: 'disconnected',
+            error: error instanceof Error ? error.message : 'Database check failed'
+        });
+    }
+});
 
-await app.register(tasksRoutes);
+await app.register(metaRoutes);
+await app.register(usersRoutes);
+await app.register(resourcesRoutes);
+await app.register(allocationsRoutes);
+await app.register(schedulingRoutes);
+await app.register(reservationsRoutes);
 
 app.setErrorHandler((error: Error & { validation?: unknown }, request, reply) =>
 {
-    request.log.error(error);
+    if (error instanceof HttpError)
+    {
+        return reply.code(error.statusCode).send({
+            error: error.message,
+            ...(error.details !== undefined ? { details: error.details } : {})
+        });
+    }
 
     if (error.validation)
     {
@@ -78,6 +90,13 @@ app.setErrorHandler((error: Error & { validation?: unknown }, request, reply) =>
         });
     }
 
+    const mappedDb = mapDbError(error);
+    if (mappedDb)
+    {
+        return reply.code(mappedDb.statusCode).send(mappedDb.body);
+    }
+
+    request.log.error(error);
     return reply.code(500).send({
         error: 'An unexpected server error occurred.'
     });
@@ -97,14 +116,14 @@ const start = async () =>
         const port = Number(process.env.PORT ?? 3000);
 
         await app.listen({
-            host: '0.0.0.0', //MODIFIED: 127.0.0.1
+            host: '0.0.0.0',
             port
         });
     }
     catch (error)
     {
         app.log.error(error);
-        await prisma.$disconnect();
+        await prisma.$disconnect().catch(() => undefined);
         process.exit(1);
     }
 };
