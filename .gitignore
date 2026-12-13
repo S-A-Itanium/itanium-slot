@@ -2,9 +2,19 @@ node_modules/
 **/node_modules/
 **/dist/
 **/.env
-**/.env.*
+**/.env.local
+**/.env.production
 !**/.env.example
+!**/.env.local.example
+!**/.env.production.example
 backend/src/generated/
 .DS_Store
 .vscode/
 *.log
+
+# Deploy artifacts
+backend-deploy.zip
+.eb-bundle/
+.deploy-temp/
+.deploy-prod-modules/
+env-secretos.zip
