@@ -92,7 +92,7 @@ export function PeriodMatrixGrid({
                         className="btn btn-sm"
                         onClick={() => setAnchorDate((d) => addDaysIso(d, -7))}
                     >
-                        ← Prev Week
+                        Previous week
                     </button>
                     <input
                         className="input"
@@ -108,7 +108,7 @@ export function PeriodMatrixGrid({
                         className="btn btn-sm"
                         onClick={() => setAnchorDate((d) => addDaysIso(d, 7))}
                     >
-                        Next Week →
+                        Next week
                     </button>
                     <button
                         type="button"
@@ -143,14 +143,12 @@ export function PeriodMatrixGrid({
                                 return (
                                     <th
                                         key={d}
-                                        style={isToday ? { color: '#93c5fd' } : undefined}
+                                        className={isToday ? 'today' : undefined}
                                     >
-                                        <div>
-                                            {info.weekday}
-                                            {isToday ? ' · Today' : ''}
-                                        </div>
+                                        <div>{info.weekday}</div>
                                         <div className="period-matrix-day-sub">
                                             {info.dateLabel}
+                                            {isToday ? ', today' : ''}
                                         </div>
                                     </th>
                                 );
@@ -198,7 +196,7 @@ export function PeriodMatrixGrid({
                                                           ? 'This period has already ended'
                                                           : `${formatOrdinalPeriod(
                                                                 idx
-                                                            )} · ${d}`
+                                                            )}, ${d}`
                                                 }
                                                 aria-label={`${formatOrdinalPeriod(
                                                     idx

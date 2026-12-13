@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ArrowLeftIcon, LayersIcon } from '../components/Icons';
+import { ArrowLeftIcon } from '../components/Icons';
 import {
     PeriodMatrixGrid,
     type SelectedPeriodSlot
@@ -40,7 +40,6 @@ export function CreateReservationWizard({
     const { api, user, permissionMatrix, refreshOpenRequestsCount } = useAuth();
     const { serverDate, serverTimeStr, subscribe } = useRealtime();
 
-    const [step, setStep] = useState<1 | 2>(1);
     const [classPeriods, setClassPeriods] = useState<ClassPeriod[]>([]);
     const [scheduledPeriods, setScheduledPeriods] = useState<ScheduledPeriod[]>([]);
     const [resources, setResources] = useState<Resource[]>([]);
@@ -60,7 +59,8 @@ export function CreateReservationWizard({
     const [onBehalfUserId, setOnBehalfUserId] = useState<number>(user?.id ?? 0);
 
     const [resourceSearch, setResourceSearch] = useState('');
-    const [showOnlyAvailable, setShowOnlyAvailable] = useState(false);
+    const [showUnavailable, setShowUnavailable] = useState(false);
+    const [removedNotice, setRemovedNotice] = useState<string | null>(null);
 
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
@@ -136,6 +136,24 @@ export function CreateReservationWizard({
         void loadWizardData(false);
     }, [loadWizardData]);
 
+    const hasSelectedSlots = Object.keys(selectedSlotsMap).length > 0;
+    const hasSelection = useRef(hasSelectedSlots);
+    hasSelection.current = hasSelectedSlots;
+
+    // Fetch fresh availability when the list first appears
+    useEffect(() =>
+    {
+        if (hasSelectedSlots)
+        {
+            void loadWizardData(true);
+        }
+        else
+        {
+            setLiveNotice(null);
+            setRemovedNotice(null);
+        }
+    }, [hasSelectedSlots, loadWizardData]);
+
     useEffect(() =>
     {
         return subscribe(
@@ -148,15 +166,13 @@ export function CreateReservationWizard({
             () =>
             {
                 void loadWizardData(true);
-                if (step === 2)
+                if (hasSelection.current)
                 {
-                    setLiveNotice(
-                        'Availability updated in real time based on recent changes.'
-                    );
+                    setLiveNotice('Availability changed. The list below is up to date.');
                 }
             }
         );
-    }, [subscribe, loadWizardData, step]);
+    }, [subscribe, loadWizardData]);
 
     const effectiveUser: User | null = useMemo(() =>
     {
@@ -316,35 +332,44 @@ export function CreateReservationWizard({
         [selectedSlots, serverDate, serverTimeStr]
     );
 
-    // Prune any checked resource that became unavailable via real-time update
+    // Uncheck or clamp resources that the current periods can no longer satisfy,
+    // and say so: the change happens while the person is looking at the list.
     useEffect(() =>
     {
-        setSelectedResources((prev) =>
+        const next: Record<number, number> = {};
+        const notes: string[] = [];
+        for (const [idStr, qty] of Object.entries(selectedResources))
         {
-            let changed = false;
-            const next: Record<number, number> = {};
-            for (const [idStr, qty] of Object.entries(prev))
+            const id = Number(idStr);
+            const st = availabilityMap.get(id);
+            const name = resources.find((r) => r.id === id)?.name ?? `Resource ${id}`;
+            if (st && (st.kind === 'DIRECT' || st.kind === 'REQUEST'))
             {
-                const id = Number(idStr);
-                const st = availabilityMap.get(id);
-                if (st && (st.kind === 'DIRECT' || st.kind === 'REQUEST'))
+                next[id] = Math.min(qty, st.freeUnits);
+                if (next[id] !== qty)
                 {
-                    const clamped = Math.min(qty, st.freeUnits);
-                    if (clamped !== qty) changed = true;
-                    next[id] = clamped;
-                }
-                else
-                {
-                    changed = true;
+                    notes.push(`${name} lowered to ${next[id]}`);
                 }
             }
-            return changed ? next : prev;
-        });
-    }, [availabilityMap]);
+            else
+            {
+                notes.push(`${name} unchecked`);
+            }
+        }
+
+        if (notes.length > 0)
+        {
+            setSelectedResources(next);
+            setRemovedNotice(
+                `Not free for every selected period: ${notes.join(', ')}.`
+            );
+        }
+    }, [availabilityMap, resources, selectedResources]);
 
     const toggleSelectResource = (res: Resource, status: AvailabilityStatus) =>
     {
         if (status.kind !== 'DIRECT' && status.kind !== 'REQUEST') return;
+        setRemovedNotice(null);
         setSelectedResources((prev) =>
         {
             const copy = { ...prev };
@@ -390,33 +415,9 @@ export function CreateReservationWizard({
         return { direct, request };
     }, [selectedResources, resources, availabilityMap]);
 
-    const handleGoStep2 = async () =>
-    {
-        if (selectedSlots.length === 0) return;
-        setError(null);
-        try
-        {
-            const [freshRes, freshIntAllocs, freshApproved] = await Promise.all([
-                api.listResources(),
-                api.listInternalAllocations(),
-                api.listReservations({ status: 'Aproved' })
-            ]);
-            setResources(freshRes);
-            setInternalAllocations(freshIntAllocs);
-            setApprovedReservations(freshApproved);
-            setStep(2);
-        }
-        catch (err)
-        {
-            setError(
-                err instanceof Error ? err.message : 'Failed to verify availability.'
-            );
-        }
-    };
-
     const handleSubmitBooking = async () =>
     {
-        if (!effectiveUser) return;
+        if (!effectiveUser || selectedSlots.length === 0) return;
         const { direct, request } = selectedSummary;
         if (direct.length === 0 && request.length === 0) return;
 
@@ -528,14 +529,14 @@ export function CreateReservationWizard({
         return resources.filter((r) =>
         {
             if (q && !r.name.toLowerCase().includes(q)) return false;
-            if (showOnlyAvailable)
+            if (!showUnavailable)
             {
                 const st = availabilityMap.get(r.id);
                 return st?.kind === 'DIRECT' || st?.kind === 'REQUEST';
             }
             return true;
         });
-    }, [resources, resourceSearch, showOnlyAvailable, availabilityMap]);
+    }, [resources, resourceSearch, showUnavailable, availabilityMap]);
 
     return (
         <div>
@@ -543,9 +544,7 @@ export function CreateReservationWizard({
                 <div>
                     <h2 className="page-title">Create Reservation</h2>
                     <p className="page-subtitle">
-                        {step === 1
-                            ? 'Step 1 of 2 — Click periods in the weekly schedule to select them.'
-                            : 'Step 2 of 2 — Select available rooms or external resources.'}
+                        Select periods in the schedule. Free resources appear underneath.
                     </p>
                 </div>
                 <button type="button" className="btn" onClick={onCancel}>
@@ -560,425 +559,328 @@ export function CreateReservationWizard({
                 </div>
             ) : null}
 
-            {liveNotice ? (
-                <div className="alert alert-info" style={{ marginBottom: 16 }}>
-                    <span>{liveNotice}</span>
-                    <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setLiveNotice(null)}
-                    >
-                        Dismiss
-                    </button>
-                </div>
-            ) : null}
-
-            {hasExpiredSelectedSlots ? (
-                <div className="alert alert-warning" style={{ marginBottom: 16 }}>
-                    <span>
-                        One or more selected periods have already ended based on server
-                        time. Unselect past slots before confirming.
-                    </span>
-                </div>
-            ) : null}
-
             {loading ? (
                 <div className="card muted">Loading class periods and resources...</div>
-            ) : step === 1 ? (
-                <div>
-                    {classPeriods.length === 0 ? (
-                        <div className="empty-state">
-                            <strong>No class periods configured yet.</strong>
-                            <p className="small muted" style={{ marginTop: 6 }}>
-                                {user?.role === 'Administrator' ||
-                                user?.role === 'Secretary'
-                                    ? 'Open "Class Periods" in the sidebar to define daily time blocks first.'
-                                    : 'An Administrator must configure daily class periods before bookings can be made.'}
-                            </p>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="card">
-                                <PeriodMatrixGrid
-                                    classPeriods={classPeriods}
-                                    selectedSlotsMap={selectedSlotsMap}
-                                    onToggleSlot={toggleSlot}
-                                />
-                            </div>
-
-                            <div
-                                className="card row-between"
-                                style={{ marginTop: 18, padding: '14px 16px' }}
-                            >
-                                <div>
-                                    <strong>
-                                        {selectedSlots.length} period
-                                        {selectedSlots.length === 1 ? '' : 's'} selected
-                                    </strong>
-                                    {selectedSlots.length > 0 ? (
-                                        <div className="row-gap" style={{ marginTop: 6 }}>
-                                            {selectedSlots.slice(0, 6).map((s) => (
-                                                <span key={s.key} className="badge badge-info">
-                                                    {s.date}{' '}
-                                                    {formatTimeShort(s.classPeriod.start_time)}
-                                                </span>
-                                            ))}
-                                            {selectedSlots.length > 6 ? (
-                                                <span className="small muted">
-                                                    +{selectedSlots.length - 6} more
-                                                </span>
-                                            ) : null}
-                                            <button
-                                                type="button"
-                                                className="btn btn-ghost btn-sm"
-                                                onClick={() => setSelectedSlotsMap({})}
-                                            >
-                                                Clear
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <div className="small muted">
-                                            Select at least one cell to continue.
-                                        </div>
-                                    )}
-                                </div>
-
-                                <button
-                                    type="button"
-                                    className="btn btn-primary"
-                                    disabled={selectedSlots.length === 0}
-                                    onClick={() => void handleGoStep2()}
-                                >
-                                    Next →
-                                </button>
-                            </div>
-                        </>
-                    )}
+            ) : classPeriods.length === 0 ? (
+                <div className="empty-state">
+                    <strong>No class periods configured yet.</strong>
+                    <p className="small muted" style={{ marginTop: 6 }}>
+                        {user?.role === 'Administrator' || user?.role === 'Secretary'
+                            ? 'Open "Class Periods" in the sidebar to define daily time blocks first.'
+                            : 'An Administrator must configure daily class periods before bookings can be made.'}
+                    </p>
                 </div>
             ) : (
-                <div>
-                    <div
-                        className="card row-between"
-                        style={{ marginBottom: 16, padding: '12px 14px' }}
-                    >
-                        <div className="row-gap">
-                            <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => setStep(1)}
-                            >
-                                ← Change Periods
-                            </button>
-                            <div className="row-gap">
-                                {selectedSlots.map((s) => (
-                                    <span key={s.key} className="badge badge-info">
-                                        {s.date} · {formatTimeShort(s.classPeriod.start_time)}–
-                                        {formatTimeShort(s.classPeriod.end_time)}
-                                    </span>
-                                ))}
-                            </div>
-                        </div>
-
-                        {user?.role === 'Administrator' ? (
-                            <label className="row-gap small">
-                                <span className="muted">Reserve for:</span>
-                                <select
-                                    className="select"
-                                    style={{ width: 'auto', padding: '5px 10px' }}
-                                    value={onBehalfUserId}
-                                    onChange={(e) => {
-                                        setOnBehalfUserId(Number(e.target.value));
-                                        setSelectedResources({});
-                                    }}
-                                >
-                                    {allUsers.map((u) => (
-                                        <option key={u.id} value={u.id}>
-                                            {u.name} ({u.role})
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                        ) : null}
+                <>
+                    <div className="card">
+                        <PeriodMatrixGrid
+                            classPeriods={classPeriods}
+                            selectedSlotsMap={selectedSlotsMap}
+                            onToggleSlot={toggleSlot}
+                        />
                     </div>
 
-                    <div className="row-between" style={{ marginBottom: 14 }}>
-                        <div className="row-gap">
-                            <LayersIcon size={17} />
-                            <strong>Resources</strong>
-                        </div>
-                        <div className="row-gap">
-                            <label className="row-gap small" style={{ cursor: 'pointer' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={showOnlyAvailable}
-                                    onChange={(e) => setShowOnlyAvailable(e.target.checked)}
-                                />
-                                <span>Only available</span>
-                            </label>
-                            <input
-                                className="input"
-                                style={{ width: 220, padding: '6px 10px' }}
-                                type="search"
-                                placeholder="Search resources..."
-                                value={resourceSearch}
-                                onChange={(e) => setResourceSearch(e.target.value)}
-                            />
-                        </div>
-                    </div>
-
-                    {filteredResources.length === 0 ? (
-                        <div className="empty-state">No resources match your filter.</div>
+                    {selectedSlots.length === 0 ? (
+                        <p className="muted section-gap">
+                            No periods selected. Select one to see what is free.
+                        </p>
                     ) : (
-                        <div className="list-stack">
-                            {filteredResources.map((res) => {
-                                const status = availabilityMap.get(res.id);
-                                if (!status) return null;
-
-                                const selectable =
-                                    status.kind === 'DIRECT' || status.kind === 'REQUEST';
-                                const qty = selectedResources[res.id] ?? 0;
-                                const isChecked = qty > 0;
-
-                                return (
-                                    <div
-                                        key={res.id}
-                                        className="card"
-                                        style={{
-                                            borderColor: isChecked
-                                                ? 'var(--accent)'
-                                                : undefined,
-                                            background: isChecked
-                                                ? 'rgba(37, 99, 235, 0.1)'
-                                                : undefined,
-                                            opacity: selectable ? 1 : 0.78
-                                        }}
+                        <section className="section-gap">
+                            <div className="row-gap">
+                                <strong className="small">
+                                    {selectedSlots.length} period
+                                    {selectedSlots.length === 1 ? '' : 's'}
+                                </strong>
+                                {selectedSlots.map((s) => (
+                                    <button
+                                        key={s.key}
+                                        type="button"
+                                        className="slot-chip"
+                                        aria-label={`Remove ${s.date} ${formatTimeShort(s.classPeriod.start_time)}`}
+                                        onClick={() => toggleSlot(s.date, s.classPeriod)}
                                     >
-                                        <div className="row-between">
-                                            <div className="row-gap">
-                                                <input
-                                                    type="checkbox"
-                                                    disabled={!selectable}
-                                                    checked={isChecked}
-                                                    onChange={() =>
-                                                        toggleSelectResource(res, status)
-                                                    }
-                                                    style={{ width: 17, height: 17 }}
-                                                />
-                                                <div>
-                                                    <div
-                                                        className="row-gap"
-                                                        style={{ fontWeight: 600 }}
-                                                    >
-                                                        <span>{res.name}</span>
-                                                        <span className="badge">
+                                        {s.date} {formatTimeShort(s.classPeriod.start_time)}
+                                        <span aria-hidden="true">×</span>
+                                    </button>
+                                ))}
+                                <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    onClick={() => setSelectedSlotsMap({})}
+                                >
+                                    Clear all
+                                </button>
+                            </div>
+
+                            {hasExpiredSelectedSlots ? (
+                                <div className="alert alert-warning section-gap">
+                                    <span>
+                                        A selected period has already ended. Remove it
+                                        before confirming.
+                                    </span>
+                                </div>
+                            ) : null}
+
+                            {liveNotice ? (
+                                <div className="alert alert-info section-gap" role="status">
+                                    <span>{liveNotice}</span>
+                                    <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        onClick={() => setLiveNotice(null)}
+                                    >
+                                        Dismiss
+                                    </button>
+                                </div>
+                            ) : null}
+
+                            {removedNotice ? (
+                                <div className="alert alert-warning section-gap" role="status">
+                                    <span>{removedNotice}</span>
+                                    <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        onClick={() => setRemovedNotice(null)}
+                                    >
+                                        Dismiss
+                                    </button>
+                                </div>
+                            ) : null}
+
+                            <div className="row-between section-gap">
+                                <h3 className="section-heading" aria-live="polite">
+                                    {showUnavailable ? 'Resources' : 'Available resources'}{' '}
+                                    <span className="muted">{filteredResources.length}</span>
+                                </h3>
+                                <div className="row-gap">
+                                    {user?.role === 'Administrator' ? (
+                                        <label className="row-gap small">
+                                            <span className="muted">Reserve for</span>
+                                            <select
+                                                className="select"
+                                                style={{ width: 'auto', padding: '5px 10px' }}
+                                                value={onBehalfUserId}
+                                                onChange={(e) => {
+                                                    setOnBehalfUserId(Number(e.target.value));
+                                                    setSelectedResources({});
+                                                }}
+                                            >
+                                                {allUsers.map((u) => (
+                                                    <option key={u.id} value={u.id}>
+                                                        {u.name} ({u.role})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    ) : null}
+                                    <label className="row-gap small">
+                                        <input
+                                            type="checkbox"
+                                            checked={showUnavailable}
+                                            onChange={(e) =>
+                                                setShowUnavailable(e.target.checked)
+                                            }
+                                        />
+                                        <span>Show unavailable</span>
+                                    </label>
+                                    <input
+                                        className="input"
+                                        style={{ width: 220, padding: '6px 10px' }}
+                                        type="search"
+                                        aria-label="Search resources"
+                                        placeholder="Search resources"
+                                        value={resourceSearch}
+                                        onChange={(e) => setResourceSearch(e.target.value)}
+                                    />
+                                </div>
+                            </div>
+
+                            {filteredResources.length === 0 ? (
+                                <div className="empty-state">
+                                    {resourceSearch.trim()
+                                        ? 'No resources match your search.'
+                                        : 'Nothing is free for all the selected periods. Remove a period, or turn on "Show unavailable" to see why.'}
+                                </div>
+                            ) : (
+                                <div className="resource-list">
+                                    {filteredResources.map((res) => {
+                                        const status = availabilityMap.get(res.id);
+                                        if (!status) return null;
+
+                                        const selectable =
+                                            status.kind === 'DIRECT' ||
+                                            status.kind === 'REQUEST';
+                                        const qty = selectedResources[res.id] ?? 0;
+                                        const isChecked = qty > 0;
+                                        const units =
+                                            selectable &&
+                                            res.resource_type === 'ExternalResource'
+                                                ? `, ${status.freeUnits} free`
+                                                : '';
+
+                                        return (
+                                            <div
+                                                key={res.id}
+                                                className={`resource-row${isChecked ? ' selected' : ''}${selectable ? '' : ' unavailable'}`}
+                                            >
+                                                <label className="resource-main">
+                                                    <input
+                                                        type="checkbox"
+                                                        disabled={!selectable}
+                                                        checked={isChecked}
+                                                        onChange={() =>
+                                                            toggleSelectResource(res, status)
+                                                        }
+                                                    />
+                                                    <span>
+                                                        <span className="resource-name">
+                                                            {res.name}
+                                                        </span>
+                                                        <span className="small muted">
                                                             {
                                                                 RESOURCE_TYPE_LABELS[
                                                                     res.resource_type
                                                                 ]
                                                             }
+                                                            {units}
+                                                            {status.kind === 'RESERVED'
+                                                                ? `. ${status.conflictSummary}`
+                                                                : status.kind === 'INTERNAL'
+                                                                  ? status.roomNames.length > 0
+                                                                      ? `. Included in ${status.roomNames.join(', ')}, reserve the room instead`
+                                                                      : '. Not assigned to a room yet'
+                                                                  : status.kind ===
+                                                                          'NO_PERMISSION' ||
+                                                                      status.kind ===
+                                                                          'OUT_OF_SERVICE'
+                                                                    ? `. ${status.reason}`
+                                                                    : ''}
                                                         </span>
-                                                    </div>
+                                                    </span>
+                                                </label>
 
-                                                    <div
-                                                        className="small muted"
-                                                        style={{ marginTop: 3 }}
-                                                    >
-                                                        {status.kind === 'DIRECT' ? (
-                                                            <span>
-                                                                {res.resource_type ===
-                                                                'ExternalResource'
-                                                                    ? `${status.freeUnits} unit(s) free in selected period(s)`
-                                                                    : 'Room is free in all selected periods'}
-                                                            </span>
-                                                        ) : status.kind === 'REQUEST' ? (
-                                                            <span>
-                                                                {res.resource_type ===
-                                                                'ExternalResource'
-                                                                    ? `${status.freeUnits} unit(s) free — requires Secretary approval`
-                                                                    : 'Room is free — requires Secretary approval'}
-                                                            </span>
-                                                        ) : status.kind === 'RESERVED' ? (
-                                                            <span>{status.conflictSummary}</span>
-                                                        ) : status.kind === 'INTERNAL' ? (
-                                                            <span>
-                                                                {status.roomNames.length > 0
-                                                                    ? `Included in ${status.roomNames.join(
-                                                                          ', '
-                                                                      )} — reserve a room instead`
-                                                                    : 'Internal equipment — assign to a room to include in bookings'}
-                                                            </span>
-                                                        ) : (
-                                                            <span>{status.reason}</span>
-                                                        )}
-                                                    </div>
+                                                <div className="row-gap">
+                                                    {isChecked &&
+                                                    res.resource_type === 'ExternalResource' &&
+                                                    (status.kind === 'DIRECT' ||
+                                                        status.kind === 'REQUEST') ? (
+                                                        <label className="row-gap small">
+                                                            <span>Qty</span>
+                                                            <input
+                                                                className="input"
+                                                                type="number"
+                                                                min={1}
+                                                                max={status.freeUnits}
+                                                                value={qty}
+                                                                onChange={(e) =>
+                                                                    updateResourceQty(
+                                                                        res.id,
+                                                                        Number(e.target.value),
+                                                                        status.freeUnits
+                                                                    )
+                                                                }
+                                                                style={{
+                                                                    width: 68,
+                                                                    padding: '4px 8px'
+                                                                }}
+                                                            />
+                                                        </label>
+                                                    ) : null}
+
+                                                    {status.kind === 'DIRECT' ? (
+                                                        <span className="badge badge-success">
+                                                            Book directly
+                                                        </span>
+                                                    ) : status.kind === 'REQUEST' ? (
+                                                        <span className="badge badge-warning">
+                                                            Needs approval
+                                                        </span>
+                                                    ) : status.kind === 'RESERVED' ? (
+                                                        <span className="badge badge-danger">
+                                                            Reserved
+                                                        </span>
+                                                    ) : status.kind === 'NO_PERMISSION' ? (
+                                                        <span className="badge">No permission</span>
+                                                    ) : status.kind === 'OUT_OF_SERVICE' ? (
+                                                        <span className="badge badge-danger">
+                                                            Out of service
+                                                        </span>
+                                                    ) : (
+                                                        <span className="badge">Part of a room</span>
+                                                    )}
                                                 </div>
                                             </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
 
-                                            <div className="row-gap">
-                                                {isChecked &&
-                                                res.resource_type === 'ExternalResource' &&
-                                                (status.kind === 'DIRECT' ||
-                                                    status.kind === 'REQUEST') ? (
-                                                    <label className="row-gap small">
-                                                        <span>Qty:</span>
-                                                        <input
-                                                            className="input"
-                                                            type="number"
-                                                            min={1}
-                                                            max={status.freeUnits}
-                                                            value={qty}
-                                                            onChange={(e) =>
-                                                                updateResourceQty(
-                                                                    res.id,
-                                                                    Number(e.target.value),
-                                                                    status.freeUnits
-                                                                )
-                                                            }
-                                                            style={{
-                                                                width: 68,
-                                                                padding: '4px 8px'
-                                                            }}
-                                                        />
-                                                    </label>
-                                                ) : null}
-
-                                                {status.kind === 'DIRECT' ? (
-                                                    <span className="badge badge-success">
-                                                        Available · Direct
-                                                    </span>
-                                                ) : status.kind === 'REQUEST' ? (
-                                                    <span className="badge badge-warning">
-                                                        Available · Request Required
-                                                    </span>
-                                                ) : status.kind === 'RESERVED' ? (
-                                                    <span className="badge badge-danger">
-                                                        Unavailable · Already Reserved
-                                                    </span>
-                                                ) : status.kind === 'NO_PERMISSION' ? (
-                                                    <span className="badge">
-                                                        Unavailable · No Permission
-                                                    </span>
-                                                ) : status.kind === 'OUT_OF_SERVICE' ? (
-                                                    <span className="badge badge-danger">
-                                                        Unavailable · Out of Service
-                                                    </span>
-                                                ) : (
-                                                    <span className="badge">
-                                                        Included with Room
-                                                    </span>
-                                                )}
-                                            </div>
+                            {selectedSummary.direct.length > 0 ||
+                            selectedSummary.request.length > 0 ? (
+                                <div className="card form-stack section-gap">
+                                    {selectedSummary.direct.length > 0 ? (
+                                        <div className="small">
+                                            <strong>Confirmed immediately: </strong>
+                                            {selectedSummary.direct
+                                                .map((d) =>
+                                                    d.quantity > 1
+                                                        ? `${d.resource.name} ×${d.quantity}`
+                                                        : d.resource.name
+                                                )
+                                                .join(', ')}
                                         </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
+                                    ) : null}
 
-                    <div className="card" style={{ marginTop: 20 }}>
-                        <h3 style={{ margin: '0 0 10px', fontSize: '1.02rem' }}>
-                            Booking Summary
-                        </h3>
-
-                        {selectedSummary.direct.length === 0 &&
-                        selectedSummary.request.length === 0 ? (
-                            <p className="small muted" style={{ margin: 0 }}>
-                                Select one or more available resources above to create a
-                                reservation or request.
-                            </p>
-                        ) : (
-                            <div className="form-stack">
-                                {selectedSummary.direct.length > 0 ? (
-                                    <div className="alert alert-success">
-                                        <div>
-                                            <strong>
-                                                Direct Reservations (
-                                                {selectedSummary.direct.length})
-                                            </strong>
-                                            <div className="small" style={{ marginTop: 2 }}>
-                                                Confirmed immediately:{' '}
-                                                {selectedSummary.direct
-                                                    .map((d) =>
-                                                        d.quantity > 1
-                                                            ? `${d.resource.name} ×${d.quantity}`
-                                                            : d.resource.name
+                                    {selectedSummary.request.length > 0 ? (
+                                        <>
+                                            <div className="small">
+                                                <strong>Sent to the Secretary: </strong>
+                                                {selectedSummary.request
+                                                    .map((r) =>
+                                                        r.quantity > 1
+                                                            ? `${r.resource.name} ×${r.quantity}`
+                                                            : r.resource.name
                                                     )
                                                     .join(', ')}
                                             </div>
-                                        </div>
+                                            <label className="field">
+                                                <span className="field-label">
+                                                    Message to the Secretary
+                                                </span>
+                                                <textarea
+                                                    className="textarea"
+                                                    maxLength={2000}
+                                                    value={requestMessage}
+                                                    onChange={(e) =>
+                                                        setRequestMessage(e.target.value)
+                                                    }
+                                                    placeholder="Class, event, or reason for the request"
+                                                />
+                                            </label>
+                                        </>
+                                    ) : null}
+
+                                    <div>
+                                        <button
+                                            type="button"
+                                            className="btn btn-primary"
+                                            disabled={submitting}
+                                            onClick={() => void handleSubmitBooking()}
+                                        >
+                                            {submitting
+                                                ? 'Submitting...'
+                                                : selectedSummary.request.length === 0
+                                                  ? 'Confirm Reservation'
+                                                  : selectedSummary.direct.length === 0
+                                                    ? 'Submit Reservation Request'
+                                                    : 'Confirm and Send Request'}
+                                        </button>
                                     </div>
-                                ) : null}
-
-                                {selectedSummary.request.length > 0 ? (
-                                    <>
-                                        <div className="alert alert-warning">
-                                            <div>
-                                                <strong>
-                                                    Reservation Request (
-                                                    {selectedSummary.request.length} item
-                                                    {selectedSummary.request.length > 1
-                                                        ? 's'
-                                                        : ''}
-                                                    )
-                                                </strong>
-                                                <div className="small" style={{ marginTop: 2 }}>
-                                                    Requires Secretary approval:{' '}
-                                                    {selectedSummary.request
-                                                        .map((r) =>
-                                                            r.quantity > 1
-                                                                ? `${r.resource.name} ×${r.quantity}`
-                                                                : r.resource.name
-                                                        )
-                                                        .join(', ')}
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <label className="field">
-                                            <span className="field-label">
-                                                Request Message (sent to Secretary)
-                                            </span>
-                                            <textarea
-                                                className="textarea"
-                                                maxLength={2000}
-                                                value={requestMessage}
-                                                onChange={(e) =>
-                                                    setRequestMessage(e.target.value)
-                                                }
-                                                placeholder="Describe the class, event, or reason for requesting these resources..."
-                                            />
-                                        </label>
-                                    </>
-                                ) : null}
-
-                                <div className="row-between">
-                                    <button
-                                        type="button"
-                                        className="btn"
-                                        onClick={() => setStep(1)}
-                                    >
-                                        ← Back to Periods
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="btn btn-primary"
-                                        disabled={submitting}
-                                        onClick={() => void handleSubmitBooking()}
-                                    >
-                                        {submitting
-                                            ? 'Submitting...'
-                                            : selectedSummary.request.length > 0 &&
-                                                selectedSummary.direct.length === 0
-                                              ? 'Submit Reservation Request'
-                                              : selectedSummary.request.length > 0
-                                                ? 'Confirm Direct & Send Request'
-                                                : 'Confirm Reservation'}
-                                    </button>
                                 </div>
-                            </div>
-                        )}
-                    </div>
-                </div>
+                            ) : null}
+                        </section>
+                    )}
+                </>
             )}
         </div>
     );

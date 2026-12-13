@@ -112,7 +112,6 @@ export function AppShell({
                                 style={{
                                     width: 7,
                                     height: 7,
-                                    borderRadius: '50%',
                                     background: connected
                                         ? 'var(--success)'
                                         : 'var(--warning)',
@@ -120,7 +119,7 @@ export function AppShell({
                                 }}
                             />
                             <span className="muted">
-                                {connected ? 'Live' : 'Syncing'} · {serverDate}{' '}
+                                {connected ? 'Live' : 'Syncing'}, {serverDate}{' '}
                                 {serverTimeStr.slice(0, 5)}
                             </span>
                         </div>

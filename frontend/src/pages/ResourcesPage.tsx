@@ -1027,8 +1027,8 @@ export function ResourcesPage()
                             {renderAccessPill(detailExternal.permission)}
                         </div>
                         <p className="page-subtitle">
-                            {loanable} loanable · {bookedNow} reserved right now ·{' '}
-                            {detailExternal.out_of_service_count} out of service ·{' '}
+                            {loanable} loanable, {bookedNow} reserved right now,{' '}
+                            {detailExternal.out_of_service_count} out of service,{' '}
                             {detailExternal.unit_count} total units
                         </p>
                     </div>
@@ -1721,7 +1721,7 @@ export function ResourcesPage()
                                                 className="small muted"
                                                 style={{ marginTop: 4 }}
                                             >
-                                                {intCount} internal · {extCount} external
+                                                {intCount} internal, {extCount} external
                                                 equipment
                                             </div>
                                         </div>
@@ -1897,9 +1897,9 @@ export function ResourcesPage()
                                             {renderAccessPill(ext.permission)}
                                         </div>
                                         <div className="small muted" style={{ marginTop: 4 }}>
-                                            {loanable} Loanable · {bookedNow} Reserved Now ·{' '}
-                                            {allocatedWorking} In Rooms ·{' '}
-                                            {ext.out_of_service_count} Out of Service ·{' '}
+                                            {loanable} Loanable, {bookedNow} Reserved Now,{' '}
+                                            {allocatedWorking} In Rooms,{' '}
+                                            {ext.out_of_service_count} Out of Service,{' '}
                                             {ext.unit_count} Total
                                         </div>
                                     </div>

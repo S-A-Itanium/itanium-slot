@@ -246,7 +246,7 @@ export function RequestsPage()
                         </div>
                         <p className="page-subtitle">
                             Requested by {selectedDetail.requester_name} (
-                            {selectedDetail.requester_role}) ·{' '}
+                            {selectedDetail.requester_role}),{' '}
                             {formatDateTime(selectedDetail.created_at)}
                         </p>
                     </div>
@@ -337,7 +337,7 @@ export function RequestsPage()
                                         <div className="row-gap" style={{ marginTop: 10 }}>
                                             {item.scheduled_periods.map((sp) => (
                                                 <span key={sp.id} className="badge badge-info">
-                                                    {sp.period_date} ·{' '}
+                                                    {sp.period_date},{' '}
                                                     {formatTimeShort(sp.start_time)}–
                                                     {formatTimeShort(sp.end_time)}
                                                 </span>
@@ -545,7 +545,7 @@ export function RequestsPage()
                                         {REQUEST_STATUS_LABELS[rq.status]}
                                     </span>
                                     <span className="badge">
-                                        {rq.requester_name} · {rq.requester_role}
+                                        {rq.requester_name}, {rq.requester_role}
                                     </span>
                                     <span className="badge badge-info">
                                         {rq.reservation_count} item

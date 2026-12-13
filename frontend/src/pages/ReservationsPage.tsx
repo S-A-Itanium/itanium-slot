@@ -643,7 +643,7 @@ export function ReservationsPage()
                                     <div className="small muted">
                                         {tab === 'all' ? (
                                             <span>
-                                                {res.user_name} ({res.user_role}) ·{' '}
+                                                {res.user_name} ({res.user_role}),{' '}
                                             </span>
                                         ) : null}
                                         #{res.id}
@@ -662,7 +662,7 @@ export function ReservationsPage()
                                     ) : (
                                         res.scheduled_periods.map((sp) => (
                                             <span key={sp.id} className="badge badge-info">
-                                                {sp.period_date} ·{' '}
+                                                {sp.period_date},{' '}
                                                 {formatTimeShort(sp.start_time)}–
                                                 {formatTimeShort(sp.end_time)}
                                             </span>
@@ -771,7 +771,7 @@ export function ReservationsPage()
                     <div className="row-gap" style={{ marginTop: 14 }}>
                         {Object.values(selectedEditSlots).map((slot) => (
                             <span key={slot.key} className="badge badge-info">
-                                {slot.date} · {formatTimeShort(slot.classPeriod.start_time)}–
+                                {slot.date}, {formatTimeShort(slot.classPeriod.start_time)}–
                                 {formatTimeShort(slot.classPeriod.end_time)}
                             </span>
                         ))}
