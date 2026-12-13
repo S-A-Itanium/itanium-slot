@@ -1,0 +1,12 @@
+{
+  "name": "itanium-slot",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build --workspace frontend",
+    "output_directory": "frontend/dist"
+  }
+}
