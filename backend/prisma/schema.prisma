@@ -7,13 +7,193 @@ datasource db {
     provider = "postgresql"
 }
 
-model Task {
-    id          String   @id @default(uuid()) @db.Uuid
-    title       String   @db.VarChar(200)
-    description String?  @db.VarChar(2000)
-    completed   Boolean  @default(false)
-    createdAt   DateTime @default(now())
-    updatedAt   DateTime @updatedAt
+enum user_role {
+    Administrator
+    Secretary
+    Educator
+    Student
+}
 
-    @@index([createdAt])
+enum resource_type {
+    Room
+    InternalResource
+    ExternalResource
+}
+
+enum resource_permission {
+    DirectAll
+    StaffDirect_StudentReq
+    StaffDirectOnly
+    SecDirect_AllReq
+    SecDirect_EduReq
+    SecDirectOnly
+}
+
+enum access_level {
+    DIRECT
+    REQUEST
+}
+
+enum reservation_status {
+    AwaitingAproval
+    Aproved
+    Declined
+}
+
+enum reservation_request_status {
+    Open
+    Aproved
+    Declined
+}
+
+model app_user {
+    id            BigInt    @id @default(autoincrement())
+    name          String
+    email         String
+    password_hash String
+    role          user_role
+
+    requests_created  reservation_request[] @relation("Requester")
+    requests_answered reservation_request[] @relation("Answerer")
+    reservations      reservation[]
+}
+
+model resource {
+    id            BigInt        @id @default(autoincrement())
+    resource_type resource_type
+    name          String
+
+    room              room?
+    internal_resource internal_resource?
+    external_resource external_resource?
+    reservations      reservation[]
+
+    @@unique([id, resource_type])
+}
+
+model room {
+    resource_id       BigInt              @id
+    resource_type     resource_type       @default(Room)
+    permission        resource_permission
+    is_out_of_service Boolean             @default(false)
+
+    resource                resource                 @relation(fields: [resource_id, resource_type], references: [id, resource_type], onDelete: Cascade)
+    internal_resources      internal_resource[]
+    external_resource_rooms external_resource_room[]
+
+    @@unique([resource_id, resource_type])
+}
+
+model internal_resource {
+    resource_id   BigInt        @id
+    resource_type resource_type @default(InternalResource)
+    room_id       BigInt
+
+    resource resource @relation(fields: [resource_id, resource_type], references: [id, resource_type], onDelete: Cascade)
+    room     room     @relation(fields: [room_id], references: [resource_id], onDelete: Restrict)
+
+    @@unique([resource_id, resource_type])
+    @@index([room_id], map: "internal_resource_room_idx")
+}
+
+model external_resource {
+    resource_id          BigInt              @id
+    resource_type        resource_type       @default(ExternalResource)
+    permission           resource_permission
+    unit_count           Int
+    out_of_service_count Int                 @default(0)
+
+    resource                resource                 @relation(fields: [resource_id, resource_type], references: [id, resource_type], onDelete: Cascade)
+    external_resource_rooms external_resource_room[]
+
+    @@unique([resource_id, resource_type])
+}
+
+model external_resource_room {
+    external_resource_id BigInt
+    room_id              BigInt
+    unit_count           Int
+    out_of_service_count Int    @default(0)
+
+    external_resource external_resource @relation(fields: [external_resource_id], references: [resource_id], onDelete: Cascade)
+    room              room              @relation(fields: [room_id], references: [resource_id], onDelete: Cascade)
+
+    @@id([external_resource_id, room_id])
+    @@index([room_id], map: "external_resource_room_room_idx")
+}
+
+model permission_matrix {
+    permission resource_permission
+    role       user_role
+    access     access_level
+
+    @@id([permission, role])
+}
+
+model class_period {
+    id         BigInt   @id @default(autoincrement())
+    start_time DateTime @db.Time(6)
+    end_time   DateTime @db.Time(6)
+
+    scheduled_periods scheduled_period[]
+}
+
+model scheduled_period {
+    id              BigInt   @id @default(autoincrement())
+    class_period_id BigInt
+    period_date     DateTime @db.Date
+
+    class_period                  class_period                   @relation(fields: [class_period_id], references: [id], onDelete: Restrict)
+    reservation_scheduled_periods reservation_scheduled_period[]
+
+    @@unique([class_period_id, period_date])
+}
+
+model reservation_request {
+    id              BigInt                     @id @default(autoincrement())
+    requester_id    BigInt
+    answered_by_id  BigInt?
+    request_message String                     @default("")
+    answer_message  String?
+    status          reservation_request_status @default(Open)
+    created_at      DateTime                   @default(now()) @db.Timestamptz(6)
+    answered_at     DateTime?                  @db.Timestamptz(6)
+
+    requester    app_user      @relation("Requester", fields: [requester_id], references: [id], onDelete: Restrict)
+    answered_by  app_user?     @relation("Answerer", fields: [answered_by_id], references: [id], onDelete: Restrict)
+    reservations reservation[]
+
+    @@unique([id, requester_id])
+    @@index([requester_id], map: "reservation_request_requester_idx")
+    @@index([answered_by_id], map: "reservation_request_answered_by_idx")
+}
+
+model reservation {
+    id                     BigInt             @id @default(autoincrement())
+    resource_id            BigInt
+    user_id                BigInt
+    reservation_request_id BigInt?
+    quantity               Int                @default(1)
+    status                 reservation_status @default(AwaitingAproval)
+    created_at             DateTime           @default(now()) @db.Timestamptz(6)
+
+    resource                      resource                       @relation(fields: [resource_id], references: [id], onDelete: Restrict)
+    app_user                      app_user                       @relation(fields: [user_id], references: [id], onDelete: Restrict)
+    reservation_request           reservation_request?           @relation(fields: [reservation_request_id, user_id], references: [id, requester_id], onDelete: Cascade)
+    reservation_scheduled_periods reservation_scheduled_period[]
+
+    @@index([resource_id, status], map: "reservation_resource_idx")
+    @@index([user_id], map: "reservation_user_idx")
+    @@index([reservation_request_id], map: "reservation_request_idx")
+}
+
+model reservation_scheduled_period {
+    reservation_id      BigInt
+    scheduled_period_id BigInt
+
+    reservation      reservation      @relation(fields: [reservation_id], references: [id], onDelete: Cascade)
+    scheduled_period scheduled_period @relation(fields: [scheduled_period_id], references: [id], onDelete: Restrict)
+
+    @@id([reservation_id, scheduled_period_id])
+    @@index([scheduled_period_id], map: "reservation_scheduled_period_period_idx")
 }

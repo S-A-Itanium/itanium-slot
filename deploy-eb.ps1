@@ -1,4 +1,4 @@
-# deploy-eb.ps1
+﻿# deploy-eb.ps1
 # Compila el backend, instala dependencias de produccion y genera el ZIP para Elastic Beanstalk.
 # Uso: .\deploy-eb.ps1
 #

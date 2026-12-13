@@ -1,15 +1,15 @@
-# React + Fastify + PostgreSQL — Task Board on AWS
+# React + Fastify + PostgreSQL — University Resources API & Endpoint Tester
 
-A full-stack task board built with React, Fastify, Prisma ORM 7, and PostgreSQL.
+A full-stack university resource management API and interactive endpoint tester built with React, Fastify, Prisma ORM 7, and PostgreSQL.
 Developed locally with Docker, deployed to AWS for the Código Facilito & AWS Hackathon.
 
 ## Stack
 
-- **Frontend:** React 19, TypeScript, Vite 7
+- **Frontend:** React 19, TypeScript, Vite 7 (interactive API endpoint tester)
 - **Backend:** Node.js ≥ 20.19, TypeScript, Fastify 5
 - **Database (local):** PostgreSQL 17 in Docker
 - **Database (cloud):** Amazon RDS for PostgreSQL 17
-- **Database access:** Prisma ORM 7 with the PostgreSQL `pg` driver adapter (`@prisma/adapter-pg`)
+- **Database access:** Prisma ORM 7 with the PostgreSQL `pg` driver adapter (`@prisma/adapter-pg`), backed by the SQL schema, constraints, PL/pgSQL functions, and triggers in [`backend/prisma/migrations/20261213000000_init/migration.sql`](backend/prisma/migrations/20261213000000_init/migration.sql)
 - **Local API address:** `http://127.0.0.1:3000`
 - **Local frontend address:** `http://localhost:5173`
 
@@ -26,7 +26,7 @@ Developed locally with Docker, deployed to AWS for the Código Facilito & AWS Ha
 ```
 [ Browser ]
     │
-    ├──► AWS Amplify          (React SPA, HTTPS)
+    ├──► AWS Amplify          (React Endpoint Tester SPA, HTTPS)
     │
     └──► Amazon CloudFront    (HTTPS termination, cache disabled)
               │ HTTP :80
@@ -56,7 +56,7 @@ CloudFront sits in front of Elastic Beanstalk so the browser can call the API ov
 
 Open PowerShell in the project directory.
 
-Create the backend environment file:
+Create the environment files:
 
 ```powershell
 Copy-Item backend/.env.example backend/.env
@@ -85,18 +85,14 @@ From the project root:
 npm install
 ```
 
-### 3. Generate Prisma Client and create the database tables
+### 3. Generate Prisma Client and apply the database migration
 
 ```powershell
 npm run db:generate
-npm run db:migrate --workspace backend -- --name init
+npm run db:migrate
 ```
 
-If you later change `backend/prisma/schema.prisma`, create another migration with a descriptive name:
-
-```powershell
-npm run db:migrate --workspace backend -- --name add_due_date
-```
+`npm run db:migrate` runs `prisma migrate deploy`, which applies the initial migration containing the university resources tables, enums, `permission_matrix` seed rows, GiST exclusion constraints, helper functions, and triggers.
 
 Open Prisma Studio to inspect your records:
 
@@ -114,26 +110,105 @@ npm run dev
 
 This starts both services:
 
-- Frontend: `http://localhost:5173`
+- Frontend (Endpoint Tester): `http://localhost:5173`
 - Backend health check: `http://127.0.0.1:3000/health`
-- Backend task API: `http://127.0.0.1:3000/api/tasks`
+- Backend metadata & counts: `http://127.0.0.1:3000/api/meta`
 
 Press `Ctrl+C` to stop both servers.
 
 ---
 
+## Database schema (`university_resources`)
+
+The PostgreSQL schema in `backend/prisma/schema.prisma` and `backend/prisma/migrations/20261213000000_init/migration.sql` models university rooms, internal equipment, loanable external resources, class periods, scheduled periods, reservation requests, and reservations:
+
+- **Users & access:** `app_user` (`Administrator`, `Secretary`, `Educator`, `Student`) and seeded `permission_matrix` rules evaluated via `user_access(user_id, resource_id)`.
+- **Resources & allocations:** `resource` supertype with `room`, `internal_resource`, and `external_resource` subtypes, `external_resource_room` allocations, `resource_capacity(resource_id)`, and `trg_check_allocation` consistency triggers.
+- **Scheduling:** `class_period` with a GiST exclusion constraint preventing overlapping time windows, plus `scheduled_period` calendar dates.
+- **Reservations & approvals:** `reservation_request`, `reservation`, and `reservation_scheduled_period`, guarded by `trg_request_guard`, `trg_request_answered`, `trg_reservation_guard`, `trg_reservation_availability`, `trg_period_guard`, and `trg_period_availability`.
+
+PostgreSQL constraint and trigger errors (`check_violation`, `insufficient_privilege`, `unique_violation`, `exclusion_violation`, `foreign_key_violation`) raised through Prisma's `pg` adapter are mapped to `400`, `403`, or `409` JSON responses so rule rejections can be inspected directly in the endpoint tester.
+
+---
+
 ## API endpoints
+
+### System & Metadata
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | GET | `/` | API info and status |
-| GET | `/health` | Health check |
-| GET | `/api/tasks` | List tasks |
-| POST | `/api/tasks` | Create a task |
-| PATCH | `/api/tasks/:id` | Update a task |
-| DELETE | `/api/tasks/:id` | Delete a task |
+| GET | `/health` | Health check and database connectivity check |
+| GET | `/api/meta` | Database enum values, `permission_matrix`, and table row counts |
+| GET | `/api/permission-matrix` | List all permission matrix rules |
 
-The backend applies CORS once, globally. It handles OPTIONS preflight requests automatically. There is no Vite proxy.
+### Users
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/users` | List users (optional `?role=`) |
+| GET | `/api/users/:id` | Get a user by ID |
+| POST | `/api/users` | Create a user (hashes password with `scrypt`) |
+| PATCH | `/api/users/:id` | Update user fields |
+| DELETE | `/api/users/:id` | Delete a user |
+
+### Resources & Room Allocations
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/resources` | List all resources with subtype fields and `capacity` (optional `?type=`) |
+| GET | `/api/resources/:id` | Get a resource with subtype details and links |
+| GET | `/api/resources/:id/access` | Evaluate `user_access` and `resource_capacity` (`?userId=`) |
+| POST | `/api/resources/rooms` | Create a `Room` |
+| PATCH | `/api/resources/rooms/:id` | Update a `Room` |
+| POST | `/api/resources/internal` | Create an `InternalResource` inside a room |
+| PATCH | `/api/resources/internal/:id` | Update an `InternalResource` |
+| POST | `/api/resources/external` | Create an `ExternalResource` |
+| PATCH | `/api/resources/external/:id` | Update an `ExternalResource` |
+| DELETE | `/api/resources/:id` | Delete a resource |
+| GET | `/api/allocations` | List `external_resource_room` allocations |
+| PUT | `/api/allocations/:externalResourceId/rooms/:roomId` | Upsert an external resource room allocation |
+| DELETE | `/api/allocations/:externalResourceId/rooms/:roomId` | Remove an external resource room allocation |
+
+### Scheduling
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/class-periods` | List class periods |
+| POST | `/api/class-periods` | Create a class period (rejects overlaps via GiST exclusion) |
+| DELETE | `/api/class-periods/:id` | Delete a class period |
+| GET | `/api/scheduled-periods` | List scheduled periods (optional `?date=`, `?classPeriodId=`) |
+| POST | `/api/scheduled-periods` | Create a scheduled period on a specific date |
+| DELETE | `/api/scheduled-periods/:id` | Delete a scheduled period |
+
+### Reservation Requests & Reservations
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/reservation-requests` | List reservation requests (optional `?status=`, `?requesterId=`) |
+| GET | `/api/reservation-requests/:id` | Get a reservation request with nested reservations |
+| POST | `/api/reservation-requests` | Create an `Open` request (with optional initial items) |
+| PATCH | `/api/reservation-requests/:id/answer` | Approve or decline an `Open` request (Secretary only) |
+| DELETE | `/api/reservation-requests/:id` | Delete a reservation request |
+| GET | `/api/reservations` | List reservations with scheduled periods (optional filters) |
+| GET | `/api/reservations/:id` | Get a reservation with its scheduled periods |
+| POST | `/api/reservations` | Create a direct or request-linked reservation |
+| PUT | `/api/reservations/:id/periods` | Replace scheduled periods on a reservation |
+| PATCH | `/api/reservations/:id/status` | Update a reservation status |
+| DELETE | `/api/reservations/:id` | Delete a reservation |
+
+The backend applies CORS once, globally (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`). It handles OPTIONS preflight requests automatically. There is no Vite proxy.
+
+---
+
+## Frontend endpoint tester
+
+The React frontend in `frontend/` is a Postman-style endpoint tester preloaded with every API route above:
+
+- **Configurable target URL:** Switch between local (`http://127.0.0.1:3000`) and deployed CloudFront/EB URLs from the top bar, with one-click `/health` latency checks.
+- **Grouped & searchable catalog:** Browse all routes by domain, inspect database trigger notes, and load default JSON payloads automatically.
+- **Parameter & body editor:** Dedicated inputs for path parameters, query parameters, custom headers, and a JSON editor with live syntax validation, formatting, and `Ctrl+Enter` send support.
+- **Response inspector, history & DB snapshot:** Inspect status codes, latency, payload size, formatted/raw JSON, and response headers, replay requests from History, or load a live snapshot of current IDs.
 
 ---
 
@@ -147,7 +222,7 @@ The backend applies CORS once, globally. It handles OPTIONS preflight requests a
 | `npm run db:down` | Stop containers; keep database volume |
 | `npm run db:logs` | Follow PostgreSQL logs |
 | `npm run db:generate` | Regenerate Prisma Client |
-| `npm run db:migrate` | Run Prisma migrations |
+| `npm run db:migrate` | Apply Prisma migrations (`prisma migrate deploy`) |
 | `npm run db:studio` | Open Prisma Studio |
 | `.\deploy-eb.ps1` | Build and package for Elastic Beanstalk |
 
@@ -212,6 +287,7 @@ This compiles TypeScript, runs `prisma generate`, installs only production depen
 The bundle includes:
 
 - `dist/` — compiled JavaScript
+- `prisma/` — schema and SQL migrations
 - `node_modules/` — production dependencies only (no devDeps, no Prisma binary download on the instance)
 - `Procfile` — tells EB to run `node dist/server.js` directly, bypassing npm on the instance
 - `.ebextensions/nodecommand.config` — sets the deploy timeout to 15 minutes
@@ -228,7 +304,7 @@ The bundle includes:
 
 `PORT` must be `8080`. EB's built-in Nginx proxy forwards external port 80 to internal port 8080. Using port 3000 causes the health check to fail and the environment stays in Degraded.
 
-**Key backend code changes required for production:**
+**Key backend code settings for production:**
 
 - `host: '0.0.0.0'` in `app.listen()` — required so Nginx can reach Fastify inside the instance.
 - CORS configured to accept `process.env.FRONTEND_URL` and any `*.amplifyapp.com` subdomain in addition to localhost origins.
