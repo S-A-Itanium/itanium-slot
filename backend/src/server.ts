@@ -66,7 +66,7 @@ app.get('/health', async () => ({
 
 await app.register(tasksRoutes);
 
-app.setErrorHandler((error, request, reply) =>
+app.setErrorHandler((error: Error & { validation?: unknown }, request, reply) =>
 {
     request.log.error(error);
 
