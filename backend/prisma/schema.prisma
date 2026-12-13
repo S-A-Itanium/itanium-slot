@@ -78,7 +78,7 @@ model room {
     is_out_of_service Boolean             @default(false)
 
     resource                resource                 @relation(fields: [resource_id, resource_type], references: [id, resource_type], onDelete: Cascade)
-    internal_resources      internal_resource[]
+    internal_resource_rooms internal_resource_room[]
     external_resource_rooms external_resource_room[]
 
     @@unique([resource_id, resource_type])
@@ -87,13 +87,24 @@ model room {
 model internal_resource {
     resource_id   BigInt        @id
     resource_type resource_type @default(InternalResource)
-    room_id       BigInt
 
-    resource resource @relation(fields: [resource_id, resource_type], references: [id, resource_type], onDelete: Cascade)
-    room     room     @relation(fields: [room_id], references: [resource_id], onDelete: Restrict)
+    resource                resource                 @relation(fields: [resource_id, resource_type], references: [id, resource_type], onDelete: Cascade)
+    internal_resource_rooms internal_resource_room[]
 
     @@unique([resource_id, resource_type])
-    @@index([room_id], map: "internal_resource_room_idx")
+}
+
+model internal_resource_room {
+    internal_resource_id BigInt
+    room_id              BigInt
+    unit_count           Int
+    out_of_service_count Int    @default(0)
+
+    internal_resource internal_resource @relation(fields: [internal_resource_id], references: [resource_id], onDelete: Cascade)
+    room              room              @relation(fields: [room_id], references: [resource_id], onDelete: Cascade)
+
+    @@id([internal_resource_id, room_id])
+    @@index([room_id], map: "internal_resource_room_room_idx")
 }
 
 model external_resource {

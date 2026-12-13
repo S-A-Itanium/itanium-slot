@@ -3,7 +3,12 @@ import type { FastifyPluginAsync } from 'fastify';
 import { USER_ROLES, type UserRole } from '../constants.js';
 import { prisma } from '../database.js';
 import { HttpError } from '../db-errors.js';
-import { hashPassword, parsePositiveIntId } from '../utils.js';
+import { hashPassword, parsePositiveIntId, verifyPassword } from '../utils.js';
+
+type LoginBody = {
+    email: string;
+    password: string;
+};
 
 type CreateUserBody = {
     name: string;
@@ -36,6 +41,48 @@ const USER_PUBLIC_SELECT = {
 
 const usersRoutes: FastifyPluginAsync = async (app) =>
 {
+    app.post<{ Body: LoginBody }>('/api/auth/login', {
+        schema: {
+            body: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['email', 'password'],
+                properties: {
+                    email: { type: 'string', minLength: 1, maxLength: 320 },
+                    password: { type: 'string', minLength: 1, maxLength: 200 }
+                }
+            }
+        }
+    }, async (request) =>
+    {
+        const email = request.body.email.trim();
+        if (!email)
+        {
+            throw new HttpError(400, 'Email cannot be empty.');
+        }
+
+        const user = await prisma.app_user.findFirst({
+            where: {
+                email: {
+                    equals: email,
+                    mode: 'insensitive'
+                }
+            }
+        });
+
+        if (!user || !verifyPassword(request.body.password, user.password_hash))
+        {
+            throw new HttpError(401, 'Invalid email or password.');
+        }
+
+        return {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: user.role
+        };
+    });
+
     app.get<{ Querystring: ListUsersQuery }>('/api/users', {
         schema: {
             querystring: {

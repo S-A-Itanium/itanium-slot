@@ -24,12 +24,10 @@ type UpdateRoomBody = {
 
 type CreateInternalBody = {
     name: string;
-    room_id: number;
 };
 
 type UpdateInternalBody = {
     name?: string;
-    room_id?: number;
 };
 
 type CreateExternalBody = {
@@ -62,9 +60,10 @@ const RESOURCE_INCLUDE = {
     room: true,
     internal_resource: {
         include: {
-            room: {
-                include: {
-                    resource: { select: { name: true } }
+            internal_resource_rooms: {
+                select: {
+                    unit_count: true,
+                    out_of_service_count: true
                 }
             }
         }
@@ -89,8 +88,10 @@ function formatResource(
         name: string;
         room: { permission: ResourcePermission; is_out_of_service: boolean } | null;
         internal_resource: {
-            room_id: bigint;
-            room: { resource: { name: string } };
+            internal_resource_rooms: Array<{
+                unit_count: number;
+                out_of_service_count: number;
+            }>;
         } | null;
         external_resource: {
             permission: ResourcePermission;
@@ -119,10 +120,20 @@ function formatResource(
 
     if (row.resource_type === 'InternalResource' && row.internal_resource)
     {
+        const totalUnits = row.internal_resource.internal_resource_rooms.reduce(
+            (sum, r) => sum + r.unit_count,
+            0
+        );
+        const outOfServiceCount =
+            row.internal_resource.internal_resource_rooms.reduce(
+                (sum, r) => sum + r.out_of_service_count,
+                0
+            );
         return {
             ...base,
-            room_id: row.internal_resource.room_id,
-            room_name: row.internal_resource.room.resource.name
+            room_count: row.internal_resource.internal_resource_rooms.length,
+            unit_count: totalUnits,
+            out_of_service_count: outOfServiceCount
         };
     }
 
@@ -200,11 +211,15 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
         if (resource.resource_type === 'Room')
         {
-            const [internalRes, allocations] = await Promise.all([
-                prisma.internal_resource.findMany({
+            const [internalAllocs, externalAllocs] = await Promise.all([
+                prisma.internal_resource_room.findMany({
                     where: { room_id: id },
-                    include: { resource: { select: { id: true, name: true } } },
-                    orderBy: { resource_id: 'asc' }
+                    include: {
+                        internal_resource: {
+                            include: { resource: { select: { name: true } } }
+                        }
+                    },
+                    orderBy: { internal_resource_id: 'asc' }
                 }),
                 prisma.external_resource_room.findMany({
                     where: { room_id: id },
@@ -219,13 +234,38 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
             return {
                 ...resource,
-                internal_resources: internalRes.map((ir) => ({
-                    id: ir.resource.id,
-                    name: ir.resource.name
+                internal_allocations: internalAllocs.map((al) => ({
+                    internal_resource_id: al.internal_resource_id,
+                    internal_resource_name: al.internal_resource.resource.name,
+                    unit_count: al.unit_count,
+                    out_of_service_count: al.out_of_service_count
                 })),
-                external_allocations: allocations.map((al) => ({
+                external_allocations: externalAllocs.map((al) => ({
                     external_resource_id: al.external_resource_id,
                     external_resource_name: al.external_resource.resource.name,
+                    unit_count: al.unit_count,
+                    out_of_service_count: al.out_of_service_count
+                }))
+            };
+        }
+
+        if (resource.resource_type === 'InternalResource')
+        {
+            const allocations = await prisma.internal_resource_room.findMany({
+                where: { internal_resource_id: id },
+                include: {
+                    room: {
+                        include: { resource: { select: { name: true } } }
+                    }
+                },
+                orderBy: { room_id: 'asc' }
+            });
+
+            return {
+                ...resource,
+                room_allocations: allocations.map((al) => ({
+                    room_id: al.room_id,
+                    room_name: al.room.resource.name,
                     unit_count: al.unit_count,
                     out_of_service_count: al.out_of_service_count
                 }))
@@ -413,10 +453,9 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
             body: {
                 type: 'object',
                 additionalProperties: false,
-                required: ['name', 'room_id'],
+                required: ['name'],
                 properties: {
-                    name: { type: 'string', minLength: 1, maxLength: 200 },
-                    room_id: { type: 'integer', minimum: 1 }
+                    name: { type: 'string', minLength: 1, maxLength: 200 }
                 }
             }
         }
@@ -435,8 +474,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
             await tx.internal_resource.create({
                 data: {
-                    resource_id: base.id,
-                    room_id: BigInt(request.body.room_id)
+                    resource_id: base.id
                 }
             });
 
@@ -453,8 +491,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
                 minProperties: 1,
                 additionalProperties: false,
                 properties: {
-                    name: { type: 'string', minLength: 1, maxLength: 200 },
-                    room_id: { type: 'integer', minimum: 1 }
+                    name: { type: 'string', minLength: 1, maxLength: 200 }
                 }
             }
         }
@@ -478,14 +515,6 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
                 await tx.resource.update({
                     where: { id },
                     data: { name: assertNonEmptyName(request.body.name) }
-                });
-            }
-
-            if (request.body.room_id !== undefined)
-            {
-                await tx.internal_resource.update({
-                    where: { resource_id: id },
-                    data: { room_id: BigInt(request.body.room_id) }
                 });
             }
 
