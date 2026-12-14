@@ -10,8 +10,8 @@ import {
 import { groupByBooking, ReservationGrid } from '../components/ReservationGrid';
 import { useAuth } from '../context/AuthContext';
 import { useRealtime } from '../context/RealtimeContext';
+import { useTimezone } from '../context/TimezoneContext';
 import {
-    formatDateTime,
     formatTimeShort,
     REQUEST_STATUS_LABELS,
     RESERVATION_STATUS_LABELS,
@@ -66,6 +66,7 @@ export function ReservationsPage()
 {
     const { api, user, refreshOpenRequestsCount } = useAuth();
     const { serverDate, serverTimeStr, subscribe } = useRealtime();
+    const { formatDateTime } = useTimezone();
     const isAdmin = user?.role === 'Administrator';
     const isSecretary = user?.role === 'Secretary';
 

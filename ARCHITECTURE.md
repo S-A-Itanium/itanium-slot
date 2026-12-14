@@ -62,6 +62,8 @@ flowchart LR
 | Infraestructura | AWS Cognito, Amplify, CloudFront, Elastic Beanstalk, RDS | Producción |
 | Infraestructura | AWS CloudFormation (`infra/cognito.yaml`) | Creación del User Pool, su cliente y la política IAM del backend |
 | Despliegue | PowerShell (`deploy-eb.ps1`) | Empaquetado del backend para Elastic Beanstalk |
+| Despliegue | PowerShell (`deploy-amplify.ps1`) | Compilación del frontend y generación del ZIP para Amplify |
+| Despliegue | PowerShell (`setup-cognito.ps1`) | Creación y verificación del User Pool de Cognito, corrección automática de los flujos de autenticación |
 
 ---
 
@@ -144,7 +146,7 @@ flowchart LR
 | **Amazon CloudFront** | Da **HTTPS** a la API (WAF desactivado). La instancia única de Elastic Beanstalk no termina TLS y un navegador no permite que una página HTTPS llame a una API HTTP (contenido mixto). Origen: dominio de Elastic Beanstalk por HTTP:80. Métodos `GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`, política de caché **CachingDisabled** y política de origen **AllViewer**, para que lleguen al backend el encabezado `Authorization` (token), el `Origin` (CORS) y los encabezados de actualización a WebSocket. |
 | **Elastic Beanstalk** | Entorno Node.js sobre Amazon Linux 2023 de **instancia única** (preset apto para Free Tier, en una `t3.micro`). El Nginx de la plataforma recibe en el puerto 80 y reenvía al puerto **8080**, donde escucha Fastify (`PORT=8080`; con otro puerto el health check falla y el entorno queda *Degraded*). El `Procfile` ejecuta `node dist/server.js` directamente, sin pasar por npm. `.ebextensions/nodecommand.config` amplía el tiempo máximo de los comandos de despliegue a 15 minutos. |
 | **Amazon RDS** | PostgreSQL administrado. Se accede con TLS (`sslmode=no-verify`, ver [decisiones](#13-decisiones-de-diseño-y-límites-conocidos)). Las migraciones se aplican manualmente con `npm run db:migrate` antes de desplegar el backend. |
-| **Amazon Cognito** | User Pool creado con CloudFormation. Solo los administradores crean cuentas, el correo es el nombre de usuario, la contraseña exige al menos 8 caracteres y las contraseñas temporales valen 30 días. El cliente web no usa secreto y solo permite los flujos `USER_PASSWORD_AUTH` y `REFRESH_TOKEN_AUTH`, con revocación de tokens. El *User Pool* se **conserva** si se elimina la pila. |
+| **Amazon Cognito** | User Pool creado con CloudFormation mediante `setup-cognito.ps1`. Solo los administradores crean cuentas, el correo es el nombre de usuario, la contraseña exige al menos 8 caracteres y las contraseñas temporales valen 30 días. El cliente web no usa secreto y requiere los flujos `USER_PASSWORD_AUTH`, `REFRESH_TOKEN_AUTH` y `USER_SRP_AUTH`, que el script verifica y activa automáticamente (un cliente sin `USER_PASSWORD_AUTH` devuelve 400 en el inicio de sesión). La revocación de tokens está habilitada. El *User Pool* se **conserva** si se elimina la pila. Consulta [`infra/COGNITO.md`](infra/COGNITO.md) para la solución de problemas. |
 | **IAM** | `infra/cognito.yaml` genera `BackendPolicy`, que se adjunta al rol de la instancia de Elastic Beanstalk y concede únicamente las acciones `AdminCreateUser`, `AdminGetUser`, `AdminSetUserPassword`, `AdminUpdateUserAttributes` y `AdminDeleteUser` sobre ese User Pool. No se guardan claves de AWS en el servidor. |
 | **CORS** | La API acepta `FRONTEND_URL` y cualquier origen que termine en `.amplifyapp.com`, además de los orígenes locales. |
 
@@ -536,10 +538,10 @@ No se debe usar *Redeploy* sobre un despliegue anterior, porque vuelve a publica
 
 ```mermaid
 flowchart LR
-    m["1. Migraciones<br/>npm run db:migrate<br/>contra RDS"] --> be["2. Backend<br/>deploy-eb.ps1 y subir ZIP"] --> fe["3. Frontend<br/>deploy-amplify.ps1 y subir ZIP"]
+    cog["0. Cognito<br/>setup-cognito.ps1"] --> m["1. Migraciones<br/>npm run db:migrate<br/>contra RDS"] --> be["2. Backend<br/>deploy-eb.ps1 y subir ZIP"] --> fe["3. Frontend<br/>deploy-amplify.ps1 y subir ZIP"]
 ```
 
-Se omiten los pasos que no apliquen: si solo cambia el backend sin tocar el esquema, basta el paso 2; si solo cambia el frontend, el paso 3.
+El paso 0 solo es necesario la primera vez (o para corregir el cliente de Cognito). Los pasos 1-3 se omiten si no aplican: si solo cambia el backend sin tocar el esquema, basta el paso 2; si solo cambia el frontend, el paso 3.
 
 ### Base de datos
 

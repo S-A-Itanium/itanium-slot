@@ -14,6 +14,7 @@ import {
     type ClassPeriod,
     type InternalAllocation,
     type Reservation,
+    type ReservationRequestSummary,
     type Resource,
     type ScheduledPeriod,
     type User
@@ -47,6 +48,7 @@ export function CreateReservationWizard({
         []
     );
     const [approvedReservations, setApprovedReservations] = useState<Reservation[]>([]);
+    const [openRequests, setOpenRequests] = useState<ReservationRequestSummary[]>([]);
     const [allUsers, setAllUsers] = useState<User[]>([]);
 
     const [selectedSlotsMap, setSelectedSlotsMap] = useState<
@@ -78,7 +80,7 @@ export function CreateReservationWizard({
             setError(null);
             try
             {
-                const [cps, sps, resList, intAllocs, approved, usersList] =
+                const [cps, sps, resList, intAllocs, approved, usersList, openReqs] =
                     await Promise.all([
                         api.listClassPeriods(),
                         api.listScheduledPeriods(),
@@ -87,7 +89,8 @@ export function CreateReservationWizard({
                         api.listReservations({ status: 'Aproved' }),
                         user?.role === 'Administrator'
                             ? api.listUsers()
-                            : Promise.resolve([])
+                            : Promise.resolve([]),
+                        api.listReservationRequests({ status: 'Open' })
                     ]);
 
                 setClassPeriods(cps);
@@ -95,6 +98,7 @@ export function CreateReservationWizard({
                 setResources(resList);
                 setInternalAllocations(intAllocs);
                 setApprovedReservations(approved);
+                setOpenRequests(openReqs);
                 if (user?.role === 'Administrator')
                 {
                     setAllUsers(usersList);
@@ -309,6 +313,51 @@ export function CreateReservationWizard({
         selectedSlots,
         approvedReservations
     ]);
+
+    // Precise check: load AwaitingAproval reservations to find resource+period overlaps
+    const [awaitingReservations, setAwaitingReservations] = useState<Reservation[]>([]);
+
+    useEffect(() =>
+    {
+        if (openRequests.length === 0)
+        {
+            setAwaitingReservations([]);
+            return;
+        }
+        api.listReservations({ status: 'AwaitingAproval' })
+            .then(setAwaitingReservations)
+            .catch(() => setAwaitingReservations([]));
+    }, [api, openRequests]);
+
+    // Resource IDs that have at least one pending (AwaitingAproval) reservation
+    // overlapping any of the currently selected slots.
+    const pendingResourceIds = useMemo(() =>
+    {
+        const ids = new Set<number>();
+        if (selectedSlots.length === 0) return ids;
+
+        for (const res of resources)
+        {
+            for (const slot of selectedSlots)
+            {
+                const hasPending = awaitingReservations.some(
+                    (r) =>
+                        r.resource_id === res.id &&
+                        r.scheduled_periods.some(
+                            (sp) =>
+                                sp.period_date === slot.date &&
+                                sp.class_period_id === slot.classPeriod.id
+                        )
+                );
+                if (hasPending)
+                {
+                    ids.add(res.id);
+                    break;
+                }
+            }
+        }
+        return ids;
+    }, [selectedSlots, awaitingReservations, resources]);
 
     const hasExpiredSelectedSlots = useMemo(
         () =>
@@ -688,6 +737,7 @@ export function CreateReservationWizard({
                                             res.resource_type === 'ExternalResource'
                                                 ? `, ${status.freeUnits} free`
                                                 : '';
+                                        const hasPending = pendingResourceIds.has(res.id);
 
                                         return (
                                             <div
@@ -756,6 +806,15 @@ export function CreateReservationWizard({
                                                                 }}
                                                             />
                                                         </label>
+                                                    ) : null}
+
+                                                    {hasPending ? (
+                                                        <span
+                                                            className="badge badge-warning"
+                                                            title="There is an open reservation request for this resource on the selected period(s)"
+                                                        >
+                                                            Pending request
+                                                        </span>
                                                     ) : null}
 
                                                     {status.kind === 'DIRECT' ? (

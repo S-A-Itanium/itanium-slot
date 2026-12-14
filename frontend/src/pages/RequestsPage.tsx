@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ArrowLeftIcon, CheckIcon, RefreshIcon, XIcon } from '../components/Icons';
 import { useAuth } from '../context/AuthContext';
 import { useRealtime } from '../context/RealtimeContext';
+import { useTimezone } from '../context/TimezoneContext';
 import {
-    formatDateTime,
     formatTimeShort,
     REQUEST_STATUS_LABELS,
     RESERVATION_STATUS_LABELS,
@@ -21,6 +22,7 @@ export function RequestsPage()
 {
     const { api, user, refreshOpenRequestsCount } = useAuth();
     const { subscribe } = useRealtime();
+    const { formatDateTime } = useTimezone();
     const isSecretary = user?.role === 'Secretary';
 
     const [activeTab, setActiveTab] = useState<RequestFilterTab>('Open');
@@ -30,7 +32,9 @@ export function RequestsPage()
 
     const [resources, setResources] = useState<Resource[]>([]);
     const [approvedReservations, setApprovedReservations] = useState<Reservation[]>([]);
+    const [openRequests, setOpenRequests] = useState<ReservationRequestDetail[]>([]);
     const [answerMessage, setAnswerMessage] = useState('');
+    const [pendingApproval, setPendingApproval] = useState(false);
 
     const [loading, setLoading] = useState(true);
     const [detailLoading, setDetailLoading] = useState(false);
@@ -83,13 +87,20 @@ export function RequestsPage()
                     void Promise.all([
                         api.getReservationRequest(selectedDetail.id),
                         api.listResources(),
-                        api.listReservations({ status: 'Aproved' })
+                        api.listReservations({ status: 'Aproved' }),
+                        api.listReservationRequests({ status: 'Open' })
                     ])
-                        .then(([detail, resList, approved]) =>
+                        .then(([detail, resList, approved, openReqs]) =>
                         {
                             setSelectedDetail(detail);
                             setResources(resList);
                             setApprovedReservations(approved);
+                            const otherOpenIds = openReqs
+                                .filter((r) => r.id !== selectedDetail.id)
+                                .map((r) => r.id);
+                            void Promise.all(
+                                otherOpenIds.map((rid) => api.getReservationRequest(rid))
+                            ).then(setOpenRequests).catch(() => undefined);
                         })
                         .catch(() => undefined);
                 }
@@ -104,14 +115,21 @@ export function RequestsPage()
         setAnswerMessage('');
         try
         {
-            const [detail, resList, approved] = await Promise.all([
+            const [detail, resList, approved, openReqs] = await Promise.all([
                 api.getReservationRequest(id),
                 api.listResources(),
-                api.listReservations({ status: 'Aproved' })
+                api.listReservations({ status: 'Aproved' }),
+                api.listReservationRequests({ status: 'Open' })
             ]);
             setSelectedDetail(detail);
             setResources(resList);
             setApprovedReservations(approved);
+            // Load full details for all open requests (excluding the one being viewed)
+            const otherOpenIds = openReqs.filter((r) => r.id !== id).map((r) => r.id);
+            const otherOpenDetails = await Promise.all(
+                otherOpenIds.map((rid) => api.getReservationRequest(rid))
+            );
+            setOpenRequests(otherOpenDetails);
         }
         catch (err)
         {
@@ -156,8 +174,73 @@ export function RequestsPage()
         finally
         {
             setAnswering(false);
+            setPendingApproval(false);
         }
     };
+
+    // Requests that would be automatically declined if the selected request is approved,
+    // because they share at least one resource+period combination that would exceed capacity.
+    const approvalCollisions = useMemo(() =>
+    {
+        if (!selectedDetail || selectedDetail.status !== 'Open') return [];
+
+        const colliding: Array<{ id: number; requesterName: string; resourceNames: string[] }> = [];
+
+        for (const other of openRequests)
+        {
+            const conflictingResources: string[] = [];
+
+            for (const thisItem of selectedDetail.reservations)
+            {
+                const res = resources.find((r) => r.id === thisItem.resource_id);
+                const cap = res?.capacity ?? 0;
+                if (cap <= 0) continue;
+
+                for (const otherItem of other.reservations)
+                {
+                    if (otherItem.resource_id !== thisItem.resource_id) continue;
+
+                    // Find shared scheduled periods
+                    const sharedPeriods = thisItem.scheduled_periods.filter((sp) =>
+                        otherItem.scheduled_periods.some((osp) => osp.id === sp.id)
+                    );
+
+                    for (const sp of sharedPeriods)
+                    {
+                        // If we approve thisItem, what's already booked for this period?
+                        let alreadyBooked = thisItem.quantity;
+                        for (const approved of approvedReservations)
+                        {
+                            if (approved.resource_id !== thisItem.resource_id) continue;
+                            if (approved.scheduled_periods.some((asp) => asp.id === sp.id))
+                            {
+                                alreadyBooked += approved.quantity;
+                            }
+                        }
+
+                        if (alreadyBooked + otherItem.quantity > cap)
+                        {
+                            if (!conflictingResources.includes(thisItem.resource_name ?? String(thisItem.resource_id)))
+                            {
+                                conflictingResources.push(thisItem.resource_name ?? String(thisItem.resource_id));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (conflictingResources.length > 0)
+            {
+                colliding.push({
+                    id: other.id,
+                    requesterName: other.requester_name,
+                    resourceNames: conflictingResources
+                });
+            }
+        }
+
+        return colliding;
+    }, [selectedDetail, openRequests, approvedReservations, resources]);
 
     const filteredRequests = useMemo(() =>
     {
@@ -389,6 +472,25 @@ export function RequestsPage()
                                 </div>
                             ) : null}
 
+                            {approvalCollisions.length > 0 ? (
+                                <div
+                                    className="alert alert-warning"
+                                    style={{ marginBottom: 14 }}
+                                >
+                                    <strong>Approving this request will affect {approvalCollisions.length} other open request{approvalCollisions.length === 1 ? '' : 's'}:</strong>
+                                    <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                                        {approvalCollisions.map((c) => (
+                                            <li key={c.id} style={{ marginBottom: 2 }}>
+                                                Request #{c.id} ({c.requesterName}) — {c.resourceNames.join(', ')}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    <span className="small muted" style={{ display: 'block', marginTop: 6 }}>
+                                        Those requests may be automatically declined if approving this one leaves no capacity.
+                                    </span>
+                                </div>
+                            ) : null}
+
                             <div className="row-gap" style={{ justifyContent: 'flex-end' }}>
                                 <button
                                     type="button"
@@ -402,8 +504,18 @@ export function RequestsPage()
                                 <button
                                     type="button"
                                     className="btn btn-success"
-                                    disabled={answering}
-                                    onClick={() => void handleAnswer('Aproved')}
+                                    disabled={answering || detailConflicts.size > 0}
+                                    onClick={() =>
+                                    {
+                                        if (approvalCollisions.length > 0)
+                                        {
+                                            setPendingApproval(true);
+                                        }
+                                        else
+                                        {
+                                            void handleAnswer('Aproved');
+                                        }
+                                    }}
                                 >
                                     <CheckIcon size={15} />
                                     <span>Approve</span>
@@ -429,6 +541,17 @@ export function RequestsPage()
                         </p>
                     </div>
                 )}
+
+                <ConfirmDialog
+                    open={pendingApproval}
+                    title="Approve with Potential Conflicts"
+                    danger={false}
+                    confirmLabel="Approve Anyway"
+                    loading={answering}
+                    message={`Approving Request #${selectedDetail.id} may cause ${approvalCollisions.length} other open request${approvalCollisions.length === 1 ? '' : 's'} to be declined due to resource capacity conflicts: ${approvalCollisions.map((c) => `#${c.id} (${c.requesterName})`).join(', ')}. Continue?`}
+                    onConfirm={() => void handleAnswer('Aproved')}
+                    onCancel={() => setPendingApproval(false)}
+                />
             </div>
         );
     }
