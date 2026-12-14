@@ -767,6 +767,40 @@ button:disabled {
     color: #ffffff;
 }
 
+.reservation-grid tbody td {
+    height: 52px;
+    vertical-align: top;
+    background: var(--field);
+}
+
+.grid-entry {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    margin-bottom: 2px;
+    padding: 6px 8px;
+    border: 0;
+    text-align: left;
+    font-size: 0.76rem;
+    overflow-wrap: anywhere;
+}
+
+.grid-entry.dimmed {
+    opacity: 0.22;
+}
+
+.grid-entry.approved {
+    background: var(--success-bg);
+}
+
+.grid-entry.awaiting {
+    background: var(--warning-bg);
+}
+
+.grid-entry.declined {
+    background: var(--danger-bg);
+}
+
 /* Compact Permission Table inside resource rows/cards */
 .perm-mini-table {
     width: auto;

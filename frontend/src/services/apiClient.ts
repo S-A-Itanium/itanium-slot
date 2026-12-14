@@ -1,5 +1,4 @@
 import type {
-    Allocation,
     ClassPeriod,
     InternalAllocation,
     MetaResponse,
@@ -310,47 +309,25 @@ export function createApiClient(baseUrl: string = DEFAULT_API_URL)
                 method: 'DELETE'
             }),
 
-        listAllocations: (filters?: {
-            externalResourceId?: number;
-            roomId?: number;
+        createBooking: (input: {
+            user_id: number;
+            scheduled_period_ids: number[];
+            request_message?: string;
+            items: Array<{ resource_id: number; quantity: number }>;
         }) =>
-            {
-                const params = new URLSearchParams();
-                if (filters?.externalResourceId)
-                {
-                    params.set('externalResourceId', String(filters.externalResourceId));
-                }
-                if (filters?.roomId)
-                {
-                    params.set('roomId', String(filters.roomId));
-                }
-                const qs = params.toString();
-                return request<Allocation[]>(
-                    baseUrl,
-                    qs ? `/api/allocations?${qs}` : '/api/allocations'
-                );
-            },
+            request<{ booking_id: string }>(baseUrl, '/api/bookings', {
+                method: 'POST',
+                body: input
+            }),
 
-        upsertAllocation: (
-            externalResourceId: number,
-            roomId: number,
-            input: { unit_count: number; out_of_service_count?: number }
-        ) =>
-            request<Allocation>(
-                baseUrl,
-                `/api/allocations/${externalResourceId}/rooms/${roomId}`,
-                {
-                    method: 'PUT',
-                    body: input
-                }
-            ),
+        replaceBookingPeriods: (bookingId: string, scheduledPeriodIds: number[]) =>
+            request<void>(baseUrl, `/api/bookings/${bookingId}/periods`, {
+                method: 'PUT',
+                body: { scheduled_period_ids: scheduledPeriodIds }
+            }),
 
-        deleteAllocation: (externalResourceId: number, roomId: number) =>
-            request<void>(
-                baseUrl,
-                `/api/allocations/${externalResourceId}/rooms/${roomId}`,
-                { method: 'DELETE' }
-            ),
+        deleteBooking: (bookingId: string) =>
+            request<void>(baseUrl, `/api/bookings/${bookingId}`, { method: 'DELETE' }),
 
         listInternalAllocations: (filters?: {
             internalResourceId?: number;

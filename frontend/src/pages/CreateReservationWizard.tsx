@@ -471,47 +471,23 @@ export function CreateReservationWizard({
                 }
             }
 
-            for (const item of direct)
-            {
-                await api.createReservation({
+            await api.createBooking({
+                user_id: effectiveUser.id,
+                scheduled_period_ids: periodIds,
+                request_message: requestMessage.trim(),
+                items: [...direct, ...request].map((item) => ({
                     resource_id: item.resource.id,
-                    user_id: effectiveUser.id,
-                    quantity: item.quantity,
-                    scheduled_period_ids: periodIds
-                });
-            }
-
-            if (request.length > 0)
-            {
-                await api.createReservationRequest({
-                    requester_id: effectiveUser.id,
-                    request_message: requestMessage.trim(),
-                    items: request.map((item) => ({
-                        resource_id: item.resource.id,
-                        quantity: item.quantity,
-                        scheduled_period_ids: periodIds
-                    }))
-                });
-            }
+                    quantity: item.quantity
+                }))
+            });
 
             await refreshOpenRequestsCount();
 
-            const parts: string[] = [];
-            if (direct.length > 0)
-            {
-                parts.push(
-                    `${direct.length} reservation${direct.length > 1 ? 's' : ''} confirmed`
-                );
-            }
-            if (request.length > 0)
-            {
-                parts.push(
-                    `1 reservation request (${request.length} item${
-                        request.length > 1 ? 's' : ''
-                    }) sent for approval`
-                );
-            }
-            onComplete(parts.join(' and ') + '.');
+            onComplete(
+                request.length === 0
+                    ? 'Reservation confirmed.'
+                    : `Reservation created. ${request.length} resource${request.length > 1 ? 's' : ''} awaiting approval.`
+            );
         }
         catch (err)
         {

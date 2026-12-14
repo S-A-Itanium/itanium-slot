@@ -77,12 +77,6 @@ export type RoomDetail = RoomResource & {
         unit_count: number;
         out_of_service_count: number;
     }>;
-    external_allocations: Array<{
-        external_resource_id: number;
-        external_resource_name: string;
-        unit_count: number;
-        out_of_service_count: number;
-    }>;
 };
 
 export type InternalDetail = InternalResource & {
@@ -104,15 +98,6 @@ export type ExternalDetail = ExternalResource & {
 };
 
 export type ResourceDetail = RoomDetail | InternalDetail | ExternalDetail;
-
-export type Allocation = {
-    external_resource_id: number;
-    external_resource_name: string;
-    room_id: number;
-    room_name: string;
-    unit_count: number;
-    out_of_service_count: number;
-};
 
 export type InternalAllocation = {
     internal_resource_id: number;
@@ -139,6 +124,7 @@ export type ScheduledPeriod = {
 
 export type Reservation = {
     id: number;
+    booking_id: string;
     resource_id: number;
     resource_name: string;
     resource_type: ResourceType;

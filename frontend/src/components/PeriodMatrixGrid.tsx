@@ -21,14 +21,14 @@ type PeriodMatrixGridProps = {
     lockPastSlots?: boolean;
 };
 
-function addDaysIso(isoDate: string, deltaDays: number): string
+export function addDaysIso(isoDate: string, deltaDays: number): string
 {
     const [y, m, d] = isoDate.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
     return dt.toISOString().slice(0, 10);
 }
 
-function getMondayOfWeek(anchorIso: string): string
+export function getMondayOfWeek(anchorIso: string): string
 {
     const [y, m, d] = anchorIso.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1, d));
@@ -37,7 +37,7 @@ function getMondayOfWeek(anchorIso: string): string
     return addDaysIso(anchorIso, mondayOffset);
 }
 
-function formatDayColumn(isoDate: string): { weekday: string; dateLabel: string }
+export function formatDayColumn(isoDate: string): { weekday: string; dateLabel: string }
 {
     const [y, m, d] = isoDate.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1, d));

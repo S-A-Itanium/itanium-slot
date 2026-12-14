@@ -79,7 +79,6 @@ model room {
 
     resource                resource                 @relation(fields: [resource_id, resource_type], references: [id, resource_type], onDelete: Cascade)
     internal_resource_rooms internal_resource_room[]
-    external_resource_rooms external_resource_room[]
 
     @@unique([resource_id, resource_type])
 }
@@ -115,22 +114,8 @@ model external_resource {
     out_of_service_count Int                 @default(0)
 
     resource                resource                 @relation(fields: [resource_id, resource_type], references: [id, resource_type], onDelete: Cascade)
-    external_resource_rooms external_resource_room[]
 
     @@unique([resource_id, resource_type])
-}
-
-model external_resource_room {
-    external_resource_id BigInt
-    room_id              BigInt
-    unit_count           Int
-    out_of_service_count Int    @default(0)
-
-    external_resource external_resource @relation(fields: [external_resource_id], references: [resource_id], onDelete: Cascade)
-    room              room              @relation(fields: [room_id], references: [resource_id], onDelete: Cascade)
-
-    @@id([external_resource_id, room_id])
-    @@index([room_id], map: "external_resource_room_room_idx")
 }
 
 model permission_matrix {
@@ -184,6 +169,7 @@ model reservation {
     resource_id            BigInt
     user_id                BigInt
     reservation_request_id BigInt?
+    booking_id             String             @default(dbgenerated("gen_random_uuid()")) @db.Uuid
     quantity               Int                @default(1)
     status                 reservation_status @default(AwaitingAproval)
     created_at             DateTime           @default(now()) @db.Timestamptz(6)
@@ -196,6 +182,7 @@ model reservation {
     @@index([resource_id, status], map: "reservation_resource_idx")
     @@index([user_id], map: "reservation_user_idx")
     @@index([reservation_request_id], map: "reservation_request_idx")
+    @@index([booking_id], map: "reservation_booking_idx")
 }
 
 model reservation_scheduled_period {

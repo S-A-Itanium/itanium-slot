@@ -68,21 +68,13 @@ export function AppShell({
         });
     }
 
-    if (user.role === 'Administrator')
+    if (user.role === 'Secretary' || user.role === 'Administrator')
     {
         navItems.push({
             id: 'accounts',
             label: 'Accounts',
             icon: <UsersIcon size={17} />
         });
-        navItems.push({
-            id: 'scheduling',
-            label: 'Class Periods',
-            icon: <ClockIcon size={17} />
-        });
-    }
-    else if (user.role === 'Secretary')
-    {
         navItems.push({
             id: 'scheduling',
             label: 'Class Periods',

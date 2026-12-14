@@ -212,7 +212,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
         if (resource.resource_type === 'Room')
         {
-            const [internalAllocs, externalAllocs] = await Promise.all([
+            const internalAllocs = await (
                 prisma.internal_resource_room.findMany({
                     where: { room_id: id },
                     include: {
@@ -221,29 +221,14 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
                         }
                     },
                     orderBy: { internal_resource_id: 'asc' }
-                }),
-                prisma.external_resource_room.findMany({
-                    where: { room_id: id },
-                    include: {
-                        external_resource: {
-                            include: { resource: { select: { name: true } } }
-                        }
-                    },
-                    orderBy: { external_resource_id: 'asc' }
                 })
-            ]);
+            );
 
             return {
                 ...resource,
                 internal_allocations: internalAllocs.map((al) => ({
                     internal_resource_id: al.internal_resource_id,
                     internal_resource_name: al.internal_resource.resource.name,
-                    unit_count: al.unit_count,
-                    out_of_service_count: al.out_of_service_count
-                })),
-                external_allocations: externalAllocs.map((al) => ({
-                    external_resource_id: al.external_resource_id,
-                    external_resource_name: al.external_resource.resource.name,
                     unit_count: al.unit_count,
                     out_of_service_count: al.out_of_service_count
                 }))
@@ -254,29 +239,6 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
         {
             const allocations = await prisma.internal_resource_room.findMany({
                 where: { internal_resource_id: id },
-                include: {
-                    room: {
-                        include: { resource: { select: { name: true } } }
-                    }
-                },
-                orderBy: { room_id: 'asc' }
-            });
-
-            return {
-                ...resource,
-                room_allocations: allocations.map((al) => ({
-                    room_id: al.room_id,
-                    room_name: al.room.resource.name,
-                    unit_count: al.unit_count,
-                    out_of_service_count: al.out_of_service_count
-                }))
-            };
-        }
-
-        if (resource.resource_type === 'ExternalResource')
-        {
-            const allocations = await prisma.external_resource_room.findMany({
-                where: { external_resource_id: id },
                 include: {
                     room: {
                         include: { resource: { select: { name: true } } }

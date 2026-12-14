@@ -28,6 +28,11 @@ export function AccountsPage()
     const { api, user: currentUser, refreshUser } = useAuth();
     const { subscribe } = useRealtime();
 
+    const isSecretary = currentUser?.role === 'Secretary';
+    const managedRoles: readonly UserRole[] = isSecretary
+        ? ['Educator', 'Student']
+        : USER_ROLES;
+
     const [users, setUsers] = useState<User[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -52,7 +57,11 @@ export function AccountsPage()
         try
         {
             const list = await api.listUsers();
-            setUsers(list);
+            setUsers(
+                isSecretary
+                    ? list.filter((u) => u.role === 'Educator' || u.role === 'Student')
+                    : list
+            );
         }
         catch (err)
         {
@@ -62,7 +71,7 @@ export function AccountsPage()
         {
             setLoading(false);
         }
-    }, [api]);
+    }, [api, isSecretary]);
 
     useEffect(() =>
     {
@@ -198,12 +207,12 @@ export function AccountsPage()
 
     const grouped = useMemo(() =>
     {
-        return USER_ROLES.map((r) => ({
+        return managedRoles.map((r) => ({
             role: r,
             label: ROLE_PLURAL_LABELS[r],
             items: filteredUsers.filter((u) => u.role === r)
         })).filter((g) => roleFilter === 'ALL' || g.role === roleFilter);
-    }, [filteredUsers, roleFilter]);
+    }, [filteredUsers, roleFilter, managedRoles]);
 
     if (mode.kind !== 'list')
     {
@@ -294,7 +303,7 @@ export function AccountsPage()
                                 value={role}
                                 onChange={(e) => setRole(e.target.value as UserRole)}
                             >
-                                {USER_ROLES.map((r) => (
+                                {managedRoles.map((r) => (
                                     <option key={r} value={r}>
                                         {r}
                                     </option>
@@ -334,8 +343,9 @@ export function AccountsPage()
                 <div>
                     <h2 className="page-title">Accounts</h2>
                     <p className="page-subtitle">
-                        Manage university users across Administrator, Secretary, Educator,
-                        and Student roles.
+                        {isSecretary
+                            ? 'Manage educator and student accounts.'
+                            : 'Manage university users across Administrator, Secretary, Educator, and Student roles.'}
                     </p>
                 </div>
                 <div className="toolbar">
@@ -390,7 +400,7 @@ export function AccountsPage()
                     >
                         All ({users.length})
                     </button>
-                    {USER_ROLES.map((r) => (
+                    {managedRoles.map((r) => (
                         <button
                             key={r}
                             type="button"

@@ -16,7 +16,6 @@ import {
     getPermissionRoleBreakdown,
     PERMISSION_LABELS,
     RESOURCE_PERMISSIONS,
-    type Allocation,
     type ExternalResource,
     type InternalAllocation,
     type InternalResource,
@@ -32,8 +31,7 @@ type ResourceTab = 'Room' | 'InternalResource' | 'ExternalResource' | 'Permissio
 type DetailTarget =
     | null
     | { kind: 'room'; id: number }
-    | { kind: 'internal'; id: number }
-    | { kind: 'external'; id: number };
+    | { kind: 'internal'; id: number };
 
 type ResourceFormState =
     | { open: false }
@@ -48,7 +46,7 @@ type RoomBindingModalState =
     | { open: false }
     | {
           open: true;
-          kind: 'internal' | 'external';
+          kind: 'internal';
           resourceId: number;
           roomId: number;
           unitCount: number;
@@ -68,7 +66,6 @@ export function ResourcesPage()
     const [search, setSearch] = useState('');
 
     const [resources, setResources] = useState<Resource[]>([]);
-    const [externalAllocations, setExternalAllocations] = useState<Allocation[]>([]);
     const [internalAllocations, setInternalAllocations] = useState<InternalAllocation[]>(
         []
     );
@@ -99,7 +96,7 @@ export function ResourcesPage()
     // Delete confirmation
     const [deleteTarget, setDeleteTarget] = useState<Resource | null>(null);
     const [deleteBindingTarget, setDeleteBindingTarget] = useState<{
-        kind: 'internal' | 'external';
+        kind: 'internal';
         resourceId: number;
         roomId: number;
         label: string;
@@ -113,14 +110,12 @@ export function ResourcesPage()
             setError(null);
             try
             {
-                const [resList, extAllocs, intAllocs, approved] = await Promise.all([
+                const [resList, intAllocs, approved] = await Promise.all([
                     api.listResources(),
-                    api.listAllocations(),
                     api.listInternalAllocations(),
                     api.listReservations({ status: 'Aproved' })
                 ]);
                 setResources(resList);
-                setExternalAllocations(extAllocs);
                 setInternalAllocations(intAllocs);
                 setApprovedReservations(approved);
             }
@@ -352,7 +347,7 @@ export function ResourcesPage()
     };
 
     const openBindingModal = (opts: {
-        kind: 'internal' | 'external';
+        kind: 'internal';
         resourceId?: number;
         roomId?: number;
         unitCount?: number;
@@ -360,10 +355,7 @@ export function ResourcesPage()
         isEdit?: boolean;
     }) =>
     {
-        const defaultResId =
-            opts.kind === 'internal'
-                ? (opts.resourceId ?? internals[0]?.id ?? 0)
-                : (opts.resourceId ?? externals[0]?.id ?? 0);
+        const defaultResId = opts.resourceId ?? internals[0]?.id ?? 0;
 
         setBindingError(null);
         setBindingState({
@@ -385,30 +377,15 @@ export function ResourcesPage()
         setBindingError(null);
         try
         {
-            if (bindingState.kind === 'internal')
-            {
-                await api.upsertInternalAllocation(
-                    bindingState.resourceId,
-                    bindingState.roomId,
-                    {
-                        unit_count: bindingState.unitCount,
-                        out_of_service_count: bindingState.outOfServiceCount
-                    }
-                );
-                setFeedback('Internal resource room assignment saved.');
-            }
-            else
-            {
-                await api.upsertAllocation(
-                    bindingState.resourceId,
-                    bindingState.roomId,
-                    {
-                        unit_count: bindingState.unitCount,
-                        out_of_service_count: bindingState.outOfServiceCount
-                    }
-                );
-                setFeedback('External resource room placement saved.');
-            }
+            await api.upsertInternalAllocation(
+                bindingState.resourceId,
+                bindingState.roomId,
+                {
+                    unit_count: bindingState.unitCount,
+                    out_of_service_count: bindingState.outOfServiceCount
+                }
+            );
+            setFeedback('Internal resource room assignment saved.');
             setBindingState({ open: false });
             await loadAll(true);
         }
@@ -431,20 +408,10 @@ export function ResourcesPage()
         setError(null);
         try
         {
-            if (deleteBindingTarget.kind === 'internal')
-            {
-                await api.deleteInternalAllocation(
-                    deleteBindingTarget.resourceId,
-                    deleteBindingTarget.roomId
-                );
-            }
-            else
-            {
-                await api.deleteAllocation(
-                    deleteBindingTarget.resourceId,
-                    deleteBindingTarget.roomId
-                );
-            }
+            await api.deleteInternalAllocation(
+                deleteBindingTarget.resourceId,
+                deleteBindingTarget.roomId
+            );
             setFeedback(`Removed (${deleteBindingTarget.label}).`);
             setDeleteBindingTarget(null);
             await loadAll(true);
@@ -533,18 +500,10 @@ export function ResourcesPage()
         detailTarget?.kind === 'internal'
             ? internals.find((r) => r.id === detailTarget.id) ?? null
             : null;
-    const detailExternal =
-        detailTarget?.kind === 'external'
-            ? externals.find((r) => r.id === detailTarget.id) ?? null
-            : null;
-
     // FLAT DETAIL VIEW (replaces deep nested accordions)
     if (detailRoom)
     {
         const roomInternals = internalAllocations.filter(
-            (al) => al.room_id === detailRoom.id
-        );
-        const roomExternals = externalAllocations.filter(
             (al) => al.room_id === detailRoom.id
         );
         const inUseNow = (activeBookedNow.get(detailRoom.id) ?? 0) > 0;
@@ -731,114 +690,6 @@ export function ResourcesPage()
                     )}
                 </div>
 
-                <div className="card">
-                    <div className="row-between" style={{ marginBottom: 12 }}>
-                        <strong style={{ fontSize: '1rem' }}>
-                            Placed External Equipment ({roomExternals.length})
-                        </strong>
-                        {canManage && externals.length > 0 ? (
-                            <button
-                                type="button"
-                                className="btn btn-sm btn-primary"
-                                onClick={() =>
-                                    openBindingModal({
-                                        kind: 'external',
-                                        roomId: detailRoom.id
-                                    })
-                                }
-                            >
-                                <PlusIcon size={14} />
-                                <span>Place External</span>
-                            </button>
-                        ) : null}
-                    </div>
-
-                    {roomExternals.length === 0 ? (
-                        <div className="empty-state">
-                            No external equipment placed in this room.
-                        </div>
-                    ) : (
-                        <table className="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Resource</th>
-                                    <th>Available</th>
-                                    <th>Out of Service</th>
-                                    <th style={{ textAlign: 'right' }}>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {roomExternals.map((al) => (
-                                    <tr key={al.external_resource_id}>
-                                        <td style={{ fontWeight: 600 }}>
-                                            {al.external_resource_name}
-                                        </td>
-                                        <td>{al.unit_count - al.out_of_service_count}</td>
-                                        <td>{al.out_of_service_count}</td>
-                                        <td style={{ textAlign: 'right' }}>
-                                            <div
-                                                className="row-gap"
-                                                style={{ justifyContent: 'flex-end' }}
-                                            >
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-ghost btn-sm"
-                                                    onClick={() => {
-                                                        setActiveTab('ExternalResource');
-                                                        setDetailTarget({
-                                                            kind: 'external',
-                                                            id: al.external_resource_id
-                                                        });
-                                                    }}
-                                                >
-                                                    View
-                                                </button>
-                                                {canManage ? (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-sm"
-                                                            onClick={() =>
-                                                                openBindingModal({
-                                                                    kind: 'external',
-                                                                    resourceId:
-                                                                        al.external_resource_id,
-                                                                    roomId: al.room_id,
-                                                                    unitCount: al.unit_count,
-                                                                    outOfServiceCount:
-                                                                        al.out_of_service_count,
-                                                                    isEdit: true
-                                                                })
-                                                            }
-                                                        >
-                                                            Edit
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-danger btn-sm"
-                                                            onClick={() =>
-                                                                setDeleteBindingTarget({
-                                                                    kind: 'external',
-                                                                    resourceId:
-                                                                        al.external_resource_id,
-                                                                    roomId: al.room_id,
-                                                                    label: `${al.external_resource_name} in ${detailRoom.name}`
-                                                                })
-                                                            }
-                                                        >
-                                                            Remove
-                                                        </button>
-                                                    </>
-                                                ) : null}
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    )}
-                </div>
-
                 {renderSharedModals()}
             </div>
         );
@@ -986,184 +837,6 @@ export function ResourcesPage()
                                                                         detailInternal.id,
                                                                     roomId: al.room_id,
                                                                     label: `${detailInternal.name} in ${al.room_name}`
-                                                                })
-                                                            }
-                                                        >
-                                                            Remove
-                                                        </button>
-                                                    </>
-                                                ) : null}
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    )}
-                </div>
-
-                {renderSharedModals()}
-            </div>
-        );
-    }
-
-    if (detailExternal)
-    {
-        const extAllocs = externalAllocations.filter(
-            (al) => al.external_resource_id === detailExternal.id
-        );
-        const loanable = detailExternal.capacity ?? 0;
-        const bookedNow = activeBookedNow.get(detailExternal.id) ?? 0;
-
-        return (
-            <div>
-                <div className="page-header">
-                    <div>
-                        <div className="row-gap">
-                            <h2 className="page-title">{detailExternal.name}</h2>
-                            <span className="badge badge-success">
-                                {Math.max(0, loanable - bookedNow)} Free Now
-                            </span>
-                            {renderAccessPill(detailExternal.permission)}
-                        </div>
-                        <p className="page-subtitle">
-                            {loanable} loanable, {bookedNow} reserved right now,{' '}
-                            {detailExternal.out_of_service_count} out of service,{' '}
-                            {detailExternal.unit_count} total units
-                        </p>
-                    </div>
-                    <div className="toolbar">
-                        {canManage ? (
-                            <button
-                                type="button"
-                                className="btn"
-                                onClick={() => openEditModal(detailExternal)}
-                            >
-                                <EditIcon size={14} />
-                                <span>Edit</span>
-                            </button>
-                        ) : null}
-                        <button
-                            type="button"
-                            className="btn"
-                            onClick={() => setDetailTarget(null)}
-                        >
-                            <ArrowLeftIcon size={15} />
-                            <span>Back</span>
-                        </button>
-                    </div>
-                </div>
-
-                {feedback ? (
-                    <div className="alert alert-success" style={{ marginBottom: 14 }}>
-                        <span>{feedback}</span>
-                        <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => setFeedback(null)}
-                        >
-                            Dismiss
-                        </button>
-                    </div>
-                ) : null}
-
-                <div className="card" style={{ marginBottom: 18 }}>
-                    <div className="field-label" style={{ marginBottom: 8 }}>
-                        Booking Permissions
-                    </div>
-                    {renderPermissionTable(detailExternal.permission)}
-                </div>
-
-                <div className="card">
-                    <div className="row-between" style={{ marginBottom: 12 }}>
-                        <strong style={{ fontSize: '1rem' }}>
-                            Room Placements ({extAllocs.length})
-                        </strong>
-                        {canManage && rooms.length > 0 ? (
-                            <button
-                                type="button"
-                                className="btn btn-sm btn-primary"
-                                onClick={() =>
-                                    openBindingModal({
-                                        kind: 'external',
-                                        resourceId: detailExternal.id
-                                    })
-                                }
-                            >
-                                <PlusIcon size={14} />
-                                <span>Place in Room</span>
-                            </button>
-                        ) : null}
-                    </div>
-
-                    {extAllocs.length === 0 ? (
-                        <div className="empty-state">
-                            All working units are in the loanable pool.
-                        </div>
-                    ) : (
-                        <table className="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Room</th>
-                                    <th>Available</th>
-                                    <th>Out of Service</th>
-                                    <th style={{ textAlign: 'right' }}>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {extAllocs.map((al) => (
-                                    <tr key={al.room_id}>
-                                        <td style={{ fontWeight: 600 }}>{al.room_name}</td>
-                                        <td>{al.unit_count - al.out_of_service_count}</td>
-                                        <td>{al.out_of_service_count}</td>
-                                        <td style={{ textAlign: 'right' }}>
-                                            <div
-                                                className="row-gap"
-                                                style={{ justifyContent: 'flex-end' }}
-                                            >
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-ghost btn-sm"
-                                                    onClick={() => {
-                                                        setActiveTab('Room');
-                                                        setDetailTarget({
-                                                            kind: 'room',
-                                                            id: al.room_id
-                                                        });
-                                                    }}
-                                                >
-                                                    View Room
-                                                </button>
-                                                {canManage ? (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-sm"
-                                                            onClick={() =>
-                                                                openBindingModal({
-                                                                    kind: 'external',
-                                                                    resourceId:
-                                                                        detailExternal.id,
-                                                                    roomId: al.room_id,
-                                                                    unitCount: al.unit_count,
-                                                                    outOfServiceCount:
-                                                                        al.out_of_service_count,
-                                                                    isEdit: true
-                                                                })
-                                                            }
-                                                        >
-                                                            Edit
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-danger btn-sm"
-                                                            onClick={() =>
-                                                                setDeleteBindingTarget({
-                                                                    kind: 'external',
-                                                                    resourceId:
-                                                                        detailExternal.id,
-                                                                    roomId: al.room_id,
-                                                                    label: `${detailExternal.name} in ${al.room_name}`
                                                                 })
                                                             }
                                                         >
@@ -1402,9 +1075,7 @@ export function ResourcesPage()
                                         )
                                     }
                                 >
-                                    {(bindingState.kind === 'internal'
-                                        ? internals
-                                        : externals
+                                    {(internals
                                     ).map((item) => (
                                         <option key={item.id} value={item.id}>
                                             {item.name}
@@ -1689,9 +1360,6 @@ export function ResourcesPage()
                             const intCount = internalAllocations.filter(
                                 (al) => al.room_id === room.id
                             ).length;
-                            const extCount = externalAllocations.filter(
-                                (al) => al.room_id === room.id
-                            ).length;
                             const inUseNow = (activeBookedNow.get(room.id) ?? 0) > 0;
 
                             return (
@@ -1721,7 +1389,7 @@ export function ResourcesPage()
                                                 className="small muted"
                                                 style={{ marginTop: 4 }}
                                             >
-                                                {intCount} internal, {extCount} external
+                                                {intCount} internal
                                                 equipment
                                             </div>
                                         </div>
@@ -1737,7 +1405,7 @@ export function ResourcesPage()
                                                     })
                                                 }
                                             >
-                                                Equipment ({intCount + extCount})
+                                                Equipment ({intCount})
                                             </button>
                                             {canManage ? (
                                                 <>
@@ -1866,13 +1534,6 @@ export function ResourcesPage()
             ) : (
                 <div className="list-stack">
                     {filteredExternals.map((ext) => {
-                        const extAllocs = externalAllocations.filter(
-                            (al) => al.external_resource_id === ext.id
-                        );
-                        const allocatedWorking = extAllocs.reduce(
-                            (acc, a) => acc + (a.unit_count - a.out_of_service_count),
-                            0
-                        );
                         const loanable = ext.capacity ?? 0;
                         const bookedNow = activeBookedNow.get(ext.id) ?? 0;
                         const freeNow = Math.max(0, loanable - bookedNow);
@@ -1898,25 +1559,12 @@ export function ResourcesPage()
                                         </div>
                                         <div className="small muted" style={{ marginTop: 4 }}>
                                             {loanable} Loanable, {bookedNow} Reserved Now,{' '}
-                                            {allocatedWorking} In Rooms,{' '}
                                             {ext.out_of_service_count} Out of Service,{' '}
                                             {ext.unit_count} Total
                                         </div>
                                     </div>
 
                                     <div className="row-gap">
-                                        <button
-                                            type="button"
-                                            className="btn btn-sm"
-                                            onClick={() =>
-                                                setDetailTarget({
-                                                    kind: 'external',
-                                                    id: ext.id
-                                                })
-                                            }
-                                        >
-                                            Placements ({extAllocs.length})
-                                        </button>
                                         {canManage ? (
                                             <>
                                                 <button

@@ -7,6 +7,7 @@ import {
     PeriodMatrixGrid,
     type SelectedPeriodSlot
 } from '../components/PeriodMatrixGrid';
+import { groupByBooking, ReservationGrid } from '../components/ReservationGrid';
 import { useAuth } from '../context/AuthContext';
 import { useRealtime } from '../context/RealtimeContext';
 import {
@@ -83,14 +84,21 @@ export function ReservationsPage()
     const [timeFilter, setTimeFilter] = useState<TimeFilter>('ALL');
     const [search, setSearch] = useState('');
 
-    // Delete confirmation
-    const [deleteResTarget, setDeleteResTarget] = useState<Reservation | null>(null);
+    const [view, setView] = useState<'list' | 'grid'>('list');
+    const [inspectId, setInspectId] = useState<string | null>(null);
+    const [weekAnchor, setWeekAnchor] = useState(serverDate);
+
+    // Delete confirmation: a whole reservation, or one resource in it
+    const [removeTarget, setRemoveTarget] = useState<{
+        items: Reservation[];
+        whole: boolean;
+    } | null>(null);
     const [deleteReqTarget, setDeleteReqTarget] =
         useState<ReservationRequestSummary | null>(null);
     const [deleting, setDeleting] = useState(false);
 
     // Edit Periods Modal
-    const [editPeriodsTarget, setEditPeriodsTarget] = useState<Reservation | null>(null);
+    const [editPeriodsTarget, setEditPeriodsTarget] = useState<Reservation[] | null>(null);
     const [classPeriods, setClassPeriods] = useState<ClassPeriod[]>([]);
     const [scheduledPeriods, setScheduledPeriods] = useState<ScheduledPeriod[]>([]);
     const [selectedEditSlots, setSelectedEditSlots] = useState<
@@ -110,14 +118,16 @@ export function ReservationsPage()
             setError(null);
             try
             {
-                const [resList, reqList] = await Promise.all([
+                const [resList, reqList, cps] = await Promise.all([
                     tab === 'all'
                         ? api.listReservations()
                         : api.listReservations({ userId: user.id }),
-                    api.listReservationRequests({ requesterId: user.id })
+                    api.listReservationRequests({ requesterId: user.id }),
+                    api.listClassPeriods()
                 ]);
                 setReservations(resList);
                 setMyRequests(reqList);
+                setClassPeriods(cps);
             }
             catch (err)
             {
@@ -152,7 +162,12 @@ export function ReservationsPage()
     useEffect(() =>
     {
         return subscribe(
-            ['reservations:changed', 'requests:changed', 'resources:changed'],
+            [
+                'reservations:changed',
+                'requests:changed',
+                'resources:changed',
+                'scheduling:changed'
+            ],
             () =>
             {
                 if (!creating)
@@ -163,9 +178,9 @@ export function ReservationsPage()
         );
     }, [subscribe, loadData, creating]);
 
-    const openEditPeriods = async (res: Reservation) =>
+    const openEditPeriods = async (items: Reservation[]) =>
     {
-        setEditPeriodsTarget(res);
+        setEditPeriodsTarget(items);
         setEditPeriodsError(null);
 
         try
@@ -178,7 +193,7 @@ export function ReservationsPage()
             setScheduledPeriods(sps);
 
             const initial: Record<string, SelectedPeriodSlot> = {};
-            for (const sp of res.scheduled_periods)
+            for (const sp of items.flatMap((r) => r.scheduled_periods))
             {
                 const cp = cps.find((c) => c.id === sp.class_period_id) ?? {
                     id: sp.class_period_id,
@@ -241,10 +256,10 @@ export function ReservationsPage()
                 }
             }
 
-            await api.replaceReservationPeriods(editPeriodsTarget.id, periodIds);
+            await api.replaceBookingPeriods(editPeriodsTarget[0].booking_id, periodIds);
             setFeedback('Reservation periods updated.');
             setEditPeriodsTarget(null);
-            await loadData();
+            await loadData(true);
         }
         catch (err)
         {
@@ -258,27 +273,33 @@ export function ReservationsPage()
         }
     };
 
-    const handleDeleteReservation = async () =>
+    const handleRemove = async () =>
     {
-        if (!deleteResTarget) return;
+        if (!removeTarget) return;
         setDeleting(true);
         setError(null);
         try
         {
-            await api.deleteReservation(deleteResTarget.id);
-            setFeedback(`Reservation #${deleteResTarget.id} removed.`);
-            setDeleteResTarget(null);
-            await loadData();
+            if (removeTarget.whole)
+            {
+                await api.deleteBooking(removeTarget.items[0].booking_id);
+                setFeedback('Reservation removed.');
+            }
+            else
+            {
+                await api.deleteReservation(removeTarget.items[0].id);
+                setFeedback(`${removeTarget.items[0].resource_name} removed from the reservation.`);
+            }
+            await refreshOpenRequestsCount();
+            await loadData(true);
         }
         catch (err)
         {
-            setError(
-                err instanceof Error ? err.message : 'Failed to delete reservation.'
-            );
-            setDeleteResTarget(null);
+            setError(err instanceof Error ? err.message : 'Failed to remove reservation.');
         }
         finally
         {
+            setRemoveTarget(null);
             setDeleting(false);
         }
     };
@@ -294,7 +315,7 @@ export function ReservationsPage()
             setFeedback(`Request #${deleteReqTarget.id} deleted.`);
             setDeleteReqTarget(null);
             await refreshOpenRequestsCount();
-            await loadData();
+            await loadData(true);
         }
         catch (err)
         {
@@ -336,7 +357,7 @@ export function ReservationsPage()
                 {
                     setCreating(false);
                     setFeedback(msg);
-                    void loadData();
+                    void loadData(true);
                 }}
             />
         );
@@ -364,6 +385,109 @@ export function ReservationsPage()
             <span className="badge badge-danger">
                 {RESERVATION_STATUS_LABELS[status]}
             </span>
+        );
+    };
+
+    // A reservation shows all of its resources, even if only one matched a filter
+    const matching = new Set(filteredReservations.map((r) => r.booking_id));
+    const bookings = groupByBooking(reservations.filter((r) => matching.has(r.booking_id)));
+    const inspected = groupByBooking(reservations).find((b) => b[0].booking_id === inspectId);
+
+    const renderBooking = (items: Reservation[]) =>
+    {
+        const first = items[0];
+        const canChange = isAdmin || first.user_id === user?.id;
+        const canEdit = items.every(
+            (r) => r.reservation_request_id === null || r.status === 'AwaitingAproval'
+        );
+        const periods = [
+            ...new Map(items.flatMap((r) => r.scheduled_periods).map((p) => [p.id, p])).values()
+        ].sort((a, b) =>
+            `${a.period_date}${a.start_time}`.localeCompare(`${b.period_date}${b.start_time}`)
+        );
+
+        return (
+            <div key={first.booking_id} className="card">
+                <div className="row-between">
+                    <strong>
+                        {items.length} resource{items.length > 1 ? 's' : ''}
+                        {tab === 'all' ? ` for ${first.user_name} (${first.user_role})` : ''}
+                    </strong>
+                    <span className="small muted">Created {formatDateTime(first.created_at)}</span>
+                </div>
+
+                {items.map((r) => (
+                    <div key={r.id} className="row-between" style={{ marginTop: 8 }}>
+                        <div className="row-gap">
+                            <span>
+                                {r.resource_name}
+                                {r.quantity > 1 ? ` ×${r.quantity}` : ''}
+                            </span>
+                            <span className="small muted">
+                                {RESOURCE_TYPE_LABELS[r.resource_type]}
+                                {r.reservation_request_id ? `, request #${r.reservation_request_id}` : ''}
+                            </span>
+                        </div>
+                        <div className="row-gap">
+                            {renderStatusBadge(r.status)}
+                            {canChange && items.length > 1 ? (
+                                <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    aria-label={`Remove ${r.resource_name}`}
+                                    onClick={() => {
+                                        setInspectId(null);
+                                        setRemoveTarget({ items: [r], whole: false });
+                                    }}
+                                >
+                                    <TrashIcon size={13} />
+                                </button>
+                            ) : null}
+                        </div>
+                    </div>
+                ))}
+
+                <div className="row-gap" style={{ marginTop: 10 }}>
+                    <CalendarIcon size={15} />
+                    {periods.map((sp) => (
+                        <span key={sp.id} className="badge badge-info">
+                            {sp.period_date}, {formatTimeShort(sp.start_time)}–{formatTimeShort(sp.end_time)}
+                        </span>
+                    ))}
+                </div>
+
+                {canChange ? (
+                    <div className="row-gap" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+                        {canEdit ? (
+                            <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => {
+                                    setInspectId(null);
+                                    void openEditPeriods(items);
+                                }}
+                            >
+                                Edit Periods
+                            </button>
+                        ) : (
+                            <span className="small muted">
+                                Periods are locked: a request in this reservation was answered.
+                            </span>
+                        )}
+                        <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => {
+                                setInspectId(null);
+                                setRemoveTarget({ items, whole: true });
+                            }}
+                        >
+                            <TrashIcon size={13} />
+                            <span>Remove Reservation</span>
+                        </button>
+                    </div>
+                ) : null}
+            </div>
         );
     };
 
@@ -463,6 +587,19 @@ export function ReservationsPage()
 
                 {tab !== 'my_requests' ? (
                     <div className="row-gap">
+                        <div className="tabs" role="group" aria-label="View">
+                            {(['list', 'grid'] as const).map((v) => (
+                                <button
+                                    key={v}
+                                    type="button"
+                                    className={`tab-btn${view === v ? ' active' : ''}`}
+                                    aria-pressed={view === v}
+                                    onClick={() => setView(v)}
+                                >
+                                    {v === 'list' ? 'List' : 'Grid'}
+                                </button>
+                            ))}
+                        </div>
                         <select
                             className="select"
                             style={{ width: 'auto', padding: '7px 10px' }}
@@ -582,6 +719,15 @@ export function ReservationsPage()
                         ))}
                     </div>
                 )
+            ) : view === 'grid' ? (
+                <ReservationGrid
+                    classPeriods={classPeriods}
+                    reservations={filteredReservations}
+                    showUser={tab === 'all'}
+                    anchor={weekAnchor}
+                    onAnchorChange={setWeekAnchor}
+                    onInspect={setInspectId}
+                />
             ) : filteredReservations.length === 0 ? (
                 <div className="empty-state">
                     <p style={{ margin: '0 0 12px' }}>No reservations found.</p>
@@ -596,122 +742,25 @@ export function ReservationsPage()
                 </div>
             ) : (
                 <div className="list-stack">
-                    {filteredReservations.map((res) => {
-                        const canEditPeriods =
-                            res.reservation_request_id === null ||
-                            res.status === 'AwaitingAproval';
-                        const canDelete =
-                            isAdmin || (user && res.user_id === user.id);
-                        const timing = getReservationTiming(
-                            res,
-                            serverDate,
-                            serverTimeStr
-                        );
-
-                        return (
-                            <div key={res.id} className="card">
-                                <div className="row-between">
-                                    <div className="row-gap">
-                                        <strong style={{ fontSize: '1.02rem' }}>
-                                            {res.resource_name}
-                                        </strong>
-                                        <span className="badge">
-                                            {RESOURCE_TYPE_LABELS[res.resource_type]}
-                                        </span>
-                                        {res.quantity > 1 ? (
-                                            <span className="badge badge-info">
-                                                Qty: {res.quantity}
-                                            </span>
-                                        ) : null}
-                                        {renderStatusBadge(res.status)}
-                                        {timing === 'IN_PROGRESS' ? (
-                                            <span className="badge badge-info">
-                                                In Progress
-                                            </span>
-                                        ) : timing === 'COMPLETED' ? (
-                                            <span className="badge">Completed</span>
-                                        ) : null}
-                                        {res.reservation_request_id ? (
-                                            <span className="badge">
-                                                Request #{res.reservation_request_id}
-                                            </span>
-                                        ) : (
-                                            <span className="badge">Direct</span>
-                                        )}
-                                    </div>
-
-                                    <div className="small muted">
-                                        {tab === 'all' ? (
-                                            <span>
-                                                {res.user_name} ({res.user_role}),{' '}
-                                            </span>
-                                        ) : null}
-                                        #{res.id}
-                                    </div>
-                                </div>
-
-                                <div className="row-gap" style={{ marginTop: 10 }}>
-                                    <CalendarIcon
-                                        size={15}
-                                        style={{ color: 'var(--text-muted)' }}
-                                    />
-                                    {res.scheduled_periods.length === 0 ? (
-                                        <span className="small muted">
-                                            No scheduled periods attached.
-                                        </span>
-                                    ) : (
-                                        res.scheduled_periods.map((sp) => (
-                                            <span key={sp.id} className="badge badge-info">
-                                                {sp.period_date},{' '}
-                                                {formatTimeShort(sp.start_time)}–
-                                                {formatTimeShort(sp.end_time)}
-                                            </span>
-                                        ))
-                                    )}
-                                </div>
-
-                                <div
-                                    className="row-between"
-                                    style={{ marginTop: 12 }}
-                                >
-                                    <span className="small muted">
-                                        Created {formatDateTime(res.created_at)}
-                                    </span>
-
-                                    <div className="row-gap">
-                                        {canEditPeriods && canDelete ? (
-                                            <button
-                                                type="button"
-                                                className="btn btn-sm"
-                                                onClick={() => void openEditPeriods(res)}
-                                            >
-                                                Edit Periods
-                                            </button>
-                                        ) : null}
-                                        {canDelete ? (
-                                            <button
-                                                type="button"
-                                                className="btn btn-danger btn-sm"
-                                                onClick={() => setDeleteResTarget(res)}
-                                            >
-                                                <TrashIcon size={13} />
-                                                <span>Remove</span>
-                                            </button>
-                                        ) : null}
-                                    </div>
-                                </div>
-                            </div>
-                        );
-                    })}
+                    {bookings.map(renderBooking)}
                 </div>
             )}
+
+            <Modal
+                open={inspected !== undefined}
+                title="Reservation"
+                wide
+                onClose={() => setInspectId(null)}
+            >
+                {inspected ? renderBooking(inspected) : null}
+            </Modal>
 
             {/* Edit Periods Modal */}
             <Modal
                 open={editPeriodsTarget !== null}
                 title={
                     editPeriodsTarget
-                        ? `Edit Periods — ${editPeriodsTarget.resource_name}`
+                        ? `Edit Periods — ${editPeriodsTarget.map((r) => r.resource_name).join(', ')}`
                         : ''
                 }
                 wide
@@ -748,7 +797,7 @@ export function ReservationsPage()
                     <PeriodMatrixGrid
                         classPeriods={classPeriods}
                         selectedSlotsMap={selectedEditSlots}
-                        initialDate={editPeriodsTarget?.scheduled_periods[0]?.period_date}
+                        initialDate={editPeriodsTarget?.[0].scheduled_periods[0]?.period_date}
                         onToggleSlot={(date, cp) =>
                             setSelectedEditSlots((prev) => {
                                 const key = `${date}|${cp.id}`;
@@ -780,17 +829,17 @@ export function ReservationsPage()
             </Modal>
 
             <ConfirmDialog
-                open={deleteResTarget !== null}
-                title="Remove Reservation"
+                open={removeTarget !== null}
+                title={removeTarget?.whole ? 'Remove Reservation' : 'Remove Resource'}
                 message={
-                    deleteResTarget
-                        ? `Cancel and remove reservation #${deleteResTarget.id} for "${deleteResTarget.resource_name}"?`
+                    removeTarget
+                        ? `Remove ${removeTarget.items.map((r) => r.resource_name).join(', ')}${removeTarget.whole ? ' and cancel the reservation' : ' from this reservation'}?`
                         : ''
                 }
                 confirmLabel="Remove"
                 loading={deleting}
-                onConfirm={() => void handleDeleteReservation()}
-                onCancel={() => setDeleteResTarget(null)}
+                onConfirm={() => void handleRemove()}
+                onCancel={() => setRemoveTarget(null)}
             />
 
             <ConfirmDialog

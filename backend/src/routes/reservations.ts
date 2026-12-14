@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { FastifyPluginAsync } from 'fastify';
 
 import {
@@ -99,6 +101,7 @@ function mapReservation(row: ReservationRowWithRelations)
 
     return {
         id: row.id,
+        booking_id: row.booking_id,
         resource_id: row.resource_id,
         resource_name: row.resource.name,
         resource_type: row.resource.resource_type,
@@ -172,6 +175,7 @@ async function insertReservationWithPeriods(
         reservation_request_id: bigint | null;
         quantity: number;
         scheduled_period_ids: bigint[];
+        booking_id?: string;
     }
 ): Promise<bigint>
 {
@@ -182,7 +186,8 @@ async function insertReservationWithPeriods(
             resource_id: input.resource_id,
             user_id: input.user_id,
             reservation_request_id: input.reservation_request_id,
-            quantity: input.quantity
+            quantity: input.quantity,
+            booking_id: input.booking_id
         }
     });
 
@@ -401,6 +406,164 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
         });
         return reply.code(204).send();
     });
+
+    // All resources of one booking are created, moved and removed together
+    const periodIdsSchema = { type: 'array', minItems: 1, items: { type: 'integer', minimum: 1 } };
+    const bookingParams = {
+        type: 'object',
+        properties: { bookingId: { type: 'string', format: 'uuid' } }
+    };
+    const announce = (action: 'created' | 'deleted' | 'answered' = 'created') =>
+    {
+        broadcastRealtime({ type: 'reservations:changed', action: 'updated' });
+        broadcastRealtime({ type: 'requests:changed', action });
+    };
+
+    app.post<{
+        Body: {
+            user_id: number;
+            scheduled_period_ids: number[];
+            request_message?: string;
+            items: Array<{ resource_id: number; quantity: number }>;
+        };
+    }>('/api/bookings', {
+        schema: {
+            body: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['user_id', 'scheduled_period_ids', 'items'],
+                properties: {
+                    user_id: { type: 'integer', minimum: 1 },
+                    scheduled_period_ids: periodIdsSchema,
+                    request_message: { type: 'string', maxLength: 2000 },
+                    items: {
+                        type: 'array',
+                        minItems: 1,
+                        items: {
+                            type: 'object',
+                            additionalProperties: false,
+                            required: ['resource_id', 'quantity'],
+                            properties: {
+                                resource_id: { type: 'integer', minimum: 1 },
+                                quantity: { type: 'integer', minimum: 1 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }, async (request, reply) =>
+    {
+        const userId = BigInt(request.body.user_id);
+        const bookingId = randomUUID();
+
+        await prisma.$transaction(async (tx) =>
+        {
+            let requestId: bigint | null = null;
+
+            for (const item of request.body.items)
+            {
+                const resourceId = BigInt(item.resource_id);
+                const [row] = await tx.$queryRaw<Array<{ access: string | null }>>`
+                    SELECT user_access(${userId}::bigint, ${resourceId}::bigint)::text AS access`;
+                const needsRequest = row?.access !== 'DIRECT' && row?.access != null;
+
+                if (needsRequest && requestId === null)
+                {
+                    const created = await tx.reservation_request.create({
+                        data: {
+                            requester_id: userId,
+                            request_message: request.body.request_message ?? ''
+                        }
+                    });
+                    requestId = created.id;
+                }
+
+                await insertReservationWithPeriods(tx, {
+                    resource_id: resourceId,
+                    user_id: userId,
+                    reservation_request_id: needsRequest ? requestId : null,
+                    quantity: item.quantity,
+                    scheduled_period_ids: request.body.scheduled_period_ids.map((id) => BigInt(id)),
+                    booking_id: bookingId
+                });
+            }
+        });
+
+        announce();
+        return reply.code(201).send({ booking_id: bookingId });
+    });
+
+    app.put<{ Params: { bookingId: string }; Body: ReplacePeriodsBody }>(
+        '/api/bookings/:bookingId/periods',
+        {
+            schema: {
+                params: bookingParams,
+                body: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['scheduled_period_ids'],
+                    properties: { scheduled_period_ids: periodIdsSchema }
+                }
+            }
+        },
+        async (request, reply) =>
+        {
+            const periodIds = [...new Set(request.body.scheduled_period_ids)];
+
+            await prisma.$transaction(async (tx) =>
+            {
+                const rows = await tx.reservation.findMany({
+                    where: { booking_id: request.params.bookingId },
+                    select: { id: true }
+                });
+                if (rows.length === 0)
+                {
+                    throw new HttpError(404, 'Reservation not found.');
+                }
+
+                for (const { id } of rows)
+                {
+                    await tx.reservation_scheduled_period.deleteMany({ where: { reservation_id: id } });
+                    for (const periodId of periodIds)
+                    {
+                        await tx.reservation_scheduled_period.create({
+                            data: { reservation_id: id, scheduled_period_id: BigInt(periodId) }
+                        });
+                    }
+                }
+            });
+
+            announce();
+            return reply.code(204).send();
+        }
+    );
+
+    app.delete<{ Params: { bookingId: string } }>(
+        '/api/bookings/:bookingId',
+        { schema: { params: bookingParams } },
+        async (request, reply) =>
+        {
+            await prisma.$transaction(async (tx) =>
+            {
+                const where = { booking_id: request.params.bookingId };
+                const rows = await tx.reservation.findMany({
+                    where,
+                    select: { reservation_request_id: true }
+                });
+                await tx.reservation.deleteMany({ where });
+
+                // Do not leave an open request with nothing in it
+                const requestIds = rows.flatMap((r) => r.reservation_request_id ?? []);
+                await tx.reservation_request.deleteMany({
+                    where: { id: { in: requestIds }, status: 'Open', reservations: { none: {} } }
+                });
+            });
+
+            announce('deleted');
+            return reply.code(204).send();
+        }
+    );
 
     app.get<{ Querystring: ListReservationsQuery }>('/api/reservations', {
         schema: {

@@ -18,7 +18,9 @@ function AppRouter()
     useEffect(() =>
     {
         if (!user) return;
-        if (section === 'accounts' && user.role !== 'Administrator')
+        if (section === 'accounts' &&
+            user.role !== 'Administrator' &&
+            user.role !== 'Secretary')
         {
             setSection('reservations');
         }
