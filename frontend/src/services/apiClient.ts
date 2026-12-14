@@ -82,6 +82,34 @@ function humanizeServerError(status: number, rawMessage: string, code?: string):
     {
         return 'This item cannot be removed because it is currently in use by existing records.';
     }
+    // Cognito: account with this email already exists
+    if (
+        code === 'UsernameExistsException' ||
+        code === 'AliasExistsException' ||
+        lower.includes('user account already exists')
+    )
+    {
+        return 'An account with this email already exists.';
+    }
+    // Cognito: password does not meet policy requirements
+    if (
+        code === 'InvalidPasswordException' ||
+        lower.includes('password did not conform') ||
+        lower.includes('password not long enough') ||
+        lower.includes('minimum length')
+    )
+    {
+        return 'The password does not meet the requirements: at least 8 characters.';
+    }
+    // Cognito: invalid parameter (e.g. malformed email)
+    if (code === 'InvalidParameterException' && lower.includes('email'))
+    {
+        return 'The email address is not valid.';
+    }
+    if (code === 'TooManyRequestsException' || code === 'LimitExceededException')
+    {
+        return 'Too many requests. Please wait a moment and try again.';
+    }
     if (
         lower.includes('unique') ||
         lower.includes('already exists') ||
