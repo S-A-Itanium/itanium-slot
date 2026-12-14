@@ -151,3 +151,50 @@ in `backend/.env`.
 
 The backend never receives passwords. The frontend authenticates directly with Cognito and
 passes only the resulting access token to the API.
+
+---
+
+## Troubleshooting: schema already exists in RDS but migration history is missing
+
+If `prisma migrate dev` reports that migrations are applied in the database but missing from
+the local `prisma/migrations/` directory, and offers to reset the schema, **do not reset** —
+that drops all data.
+
+This happens when the database was set up without committing the migration files, or when
+the migration folder was deleted. The fix is to register the existing migrations as a baseline
+without touching the data.
+
+**Step 1 — Create the empty migration folders and files:**
+
+```powershell
+cd backend
+New-Item -ItemType Directory -Force "prisma/migrations/20261212031429_init"
+New-Item -ItemType Directory -Force "prisma/migrations/20261213000000_init"
+New-Item -ItemType Directory -Force "prisma/migrations/20261213180000_internal_resource_room"
+New-Item -ItemType Directory -Force "prisma/migrations/20261213220000_unlink_external_resources_from_rooms"
+New-Item -ItemType Directory -Force "prisma/migrations/20261213230000_booking_id"
+"" | Set-Content "prisma/migrations/20261212031429_init/migration.sql"
+"" | Set-Content "prisma/migrations/20261213000000_init/migration.sql"
+"" | Set-Content "prisma/migrations/20261213180000_internal_resource_room/migration.sql"
+"" | Set-Content "prisma/migrations/20261213220000_unlink_external_resources_from_rooms/migration.sql"
+"" | Set-Content "prisma/migrations/20261213230000_booking_id/migration.sql"
+```
+
+**Step 2 — Mark them as applied** (errors like "already recorded" are safe to ignore — it means
+the migration was already tracked):
+
+```powershell
+npx prisma migrate resolve --applied 20261212031429_init
+npx prisma migrate resolve --applied 20261213000000_init
+npx prisma migrate resolve --applied 20261213180000_internal_resource_room
+npx prisma migrate resolve --applied 20261213220000_unlink_external_resources_from_rooms
+npx prisma migrate resolve --applied 20261213230000_booking_id
+```
+
+**Step 3 — Add the `cognito_sub` column if it does not exist yet:**
+
+```powershell
+"ALTER TABLE app_user ADD COLUMN IF NOT EXISTS cognito_sub TEXT UNIQUE;" | npx prisma db execute --stdin
+```
+
+After these steps `setup-db.ps1` will run without errors.
