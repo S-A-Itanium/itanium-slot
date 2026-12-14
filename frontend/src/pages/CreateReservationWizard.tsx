@@ -403,6 +403,11 @@ export function CreateReservationWizard({
         return { direct, request };
     }, [selectedResources, resources, availabilityMap]);
 
+    const describeItems = (items: Array<{ resource: Resource; quantity: number }>) =>
+        items
+            .map((i) => (i.quantity > 1 ? `${i.resource.name} ×${i.quantity}` : i.resource.name))
+            .join(', ');
+
     const handleSubmitBooking = async () =>
     {
         if (!effectiveUser || selectedSlots.length === 0) return;
@@ -471,10 +476,12 @@ export function CreateReservationWizard({
 
             await refreshOpenRequestsCount();
 
+            // One resource needing approval keeps the whole reservation pending
+            const pendingCount = direct.length + request.length;
             onComplete(
                 request.length === 0
                     ? 'Reservation confirmed.'
-                    : `Reservation created. ${request.length} resource${request.length > 1 ? 's' : ''} awaiting approval.`
+                    : `Reservation request sent. ${pendingCount} resource${pendingCount > 1 ? 's' : ''} awaiting approval.`
             );
         }
         catch (err)
@@ -782,31 +789,28 @@ export function CreateReservationWizard({
                             {selectedSummary.direct.length > 0 ||
                             selectedSummary.request.length > 0 ? (
                                 <div className="card form-stack section-gap">
-                                    {selectedSummary.direct.length > 0 ? (
+                                    {selectedSummary.request.length === 0 ? (
                                         <div className="small">
                                             <strong>Confirmed immediately: </strong>
-                                            {selectedSummary.direct
-                                                .map((d) =>
-                                                    d.quantity > 1
-                                                        ? `${d.resource.name} ×${d.quantity}`
-                                                        : d.resource.name
-                                                )
-                                                .join(', ')}
+                                            {describeItems(selectedSummary.direct)}
                                         </div>
-                                    ) : null}
-
-                                    {selectedSummary.request.length > 0 ? (
+                                    ) : (
                                         <>
                                             <div className="small">
                                                 <strong>Sent to the Secretary: </strong>
-                                                {selectedSummary.request
-                                                    .map((r) =>
-                                                        r.quantity > 1
-                                                            ? `${r.resource.name} ×${r.quantity}`
-                                                            : r.resource.name
-                                                    )
-                                                    .join(', ')}
+                                                {describeItems([
+                                                    ...selectedSummary.request,
+                                                    ...selectedSummary.direct
+                                                ])}
                                             </div>
+                                            {selectedSummary.direct.length > 0 ? (
+                                                <div className="small muted">
+                                                    {describeItems(selectedSummary.direct)}{' '}
+                                                    could be booked directly, but it stays pending
+                                                    with the rest until the Secretary answers the
+                                                    request.
+                                                </div>
+                                            ) : null}
                                             <label className="field">
                                                 <span className="field-label">
                                                     Message to the Secretary
@@ -822,7 +826,7 @@ export function CreateReservationWizard({
                                                 />
                                             </label>
                                         </>
-                                    ) : null}
+                                    )}
 
                                     <div>
                                         <button
@@ -835,9 +839,7 @@ export function CreateReservationWizard({
                                                 ? 'Submitting...'
                                                 : selectedSummary.request.length === 0
                                                   ? 'Confirm Reservation'
-                                                  : selectedSummary.direct.length === 0
-                                                    ? 'Submit Reservation Request'
-                                                    : 'Confirm and Send Request'}
+                                                  : 'Submit Reservation Request'}
                                         </button>
                                     </div>
                                 </div>

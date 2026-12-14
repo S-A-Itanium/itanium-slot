@@ -323,7 +323,11 @@ export function createApiClient(baseUrl: string = DEFAULT_API_URL)
             request_message?: string;
             items: Array<{ resource_id: number; quantity: number }>;
         }) =>
-            request<{ booking_id: string }>(baseUrl, '/api/bookings', {
+            request<{
+                booking_id: string;
+                reservation_request_id: number | null;
+                status: 'Aproved' | 'AwaitingAproval';
+            }>(baseUrl, '/api/bookings', {
                 method: 'POST',
                 body: input
             }),
