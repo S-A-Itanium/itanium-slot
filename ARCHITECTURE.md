@@ -394,10 +394,10 @@ erDiagram
 | `20261213180000_internal_resource_room` | El equipamiento interno deja de pertenecer a una sola aula: puede estar en varias, con unidades y unidades fuera de servicio por aula. |
 | `20261213220000_unlink_external_resources_from_rooms` | Los recursos externos dejan de asignarse a aulas; todas sus unidades vuelven al conjunto prestable. |
 | `20261213230000_booking_id` | Agrega `booking_id` para agrupar los recursos reservados juntos. |
-| `20261214000000_cognito_and_admin_access` | Agrega `cognito_sub`, hace opcional `password_hash` y da al Administrator acceso directo a todo. |
+| `20261214193847_init` | Agrega `cognito_sub`, hace opcional `password_hash` y da al Administrator acceso directo a todo. |
 | `20261214120000_request_keeps_all_pending` | Una solicitud mantiene **todas** sus reservas pendientes: se permiten recursos directos dentro de una solicitud, el estado de una reserva sigue al de su solicitud y un `booking_id` no puede repartirse entre «con solicitud» y «sin solicitud». Las filas existentes no se modifican. |
 
-> **Baseline de migraciones:** las migraciones anteriores a `20261214000000` existen en `prisma/migrations/` con SQL vacío. El esquema ya estaba aplicado en RDS, por lo que se registraron con `prisma migrate resolve --applied <nombre>` en lugar de ejecutarlas. Si necesitás replicar el esquema desde cero, reconstruí el SQL a partir del `schema.prisma` actual con `prisma db push` o `prisma migrate diff`.
+> **Baseline de migraciones:** las migraciones anteriores a `20261214193847_init` existen en `prisma/migrations/` con SQL vacío. El esquema ya estaba aplicado en RDS, por lo que se registraron con `prisma migrate resolve --applied <nombre>` en lugar de ejecutarlas. Si necesitás replicar el esquema desde cero, reconstruí el SQL a partir del `schema.prisma` actual con `prisma db push` o `prisma migrate diff`.
 
 ---
 
@@ -549,7 +549,7 @@ El paso 0 solo es necesario la primera vez (o para corregir el cliente de Cognit
 
 Las migraciones se aplican a mano con `npm run db:migrate` apuntando a la base correspondiente. En producción se ejecutan **antes** de subir una nueva versión del backend.
 
-Para configurar una base de datos nueva desde cero (primer despliegue o máquina nueva), `setup-db.ps1` automatiza los pasos: registra las migraciones existentes como aplicadas, agrega la columna `cognito_sub` si no existe y crea el primer usuario administrador en Cognito y en la base.
+Para configurar una base de datos nueva desde cero (primer despliegue o máquina nueva), `setup-db.ps1` automatiza los pasos: registra las migraciones existentes como aplicadas, aplica las pendientes y crea el primer usuario administrador en Cognito y en la base.
 
 ---
 

@@ -220,7 +220,7 @@ Después, en la consola de Amplify, ve a *Deployments → Create deployment*, el
 .\setup-db.ps1 -Email tu.correo@universidad.edu -Name "Tu Nombre"
 ```
 
-El script registra las migraciones existentes como aplicadas, agrega la columna `cognito_sub` si no existe y crea el primer administrador en Cognito y en la base. Imprime una **contraseña temporal** válida 30 días; al iniciar sesión por primera vez la aplicación pedirá elegir una propia. Si existen cuentas anteriores a Cognito, vincúlalas con `npm run users --workspace backend -- import`. Cuando termines, vuelve a dejar el bloque Docker local activo en `backend/.env`.
+El script registra las migraciones existentes como aplicadas, aplica las pendientes y crea el primer administrador en Cognito y en la base. Imprime una **contraseña temporal** válida 30 días; al iniciar sesión por primera vez la aplicación pedirá elegir una propia. Si existen cuentas anteriores a Cognito, vincúlalas con `npm run users --workspace backend -- import`. Cuando termines, vuelve a dejar el bloque Docker local activo en `backend/.env`.
 
 ### Actualizar producción
 
@@ -229,7 +229,7 @@ El script registra las migraciones existentes como aplicadas, agrega la columna 
 | Solo el backend | Si cambió el esquema de Prisma, `npm run db:migrate` contra RDS primero. Luego `.\deploy-eb.ps1` y subir `backend-deploy.zip` en Elastic Beanstalk (*Upload and deploy*). |
 | Solo el frontend | `.\deploy-amplify.ps1` y subir `frontend-deploy.zip` en Amplify (*Create deployment*). |
 | Ambos | Migrar, luego desplegar el backend y por último el frontend. |
-| El historial de migraciones no está sincronizado con RDS | Correr `.\setup-db.ps1` en lugar de `npm run db:migrate`. El script registra las migraciones existentes, agrega columnas faltantes y no toca los datos. Ver `infra/COGNITO.md` para el procedimiento detallado. |
+| El historial de migraciones no está sincronizado con RDS | Correr `.\setup-db.ps1` en lugar de `npm run db:migrate`. El script registra las migraciones existentes y aplica las pendientes. Ver `infra/COGNITO.md` para el procedimiento detallado. |
 
 ---
 
@@ -251,7 +251,7 @@ El script registra las migraciones existentes como aplicadas, agrega la columna 
 | `.\deploy-amplify.ps1` | Compila el frontend y genera `frontend-deploy.zip` para Amplify |
 | `.\setup-cognito.ps1` | Despliega el User Pool de Cognito, verifica los flujos de autenticación y actualiza los archivos `.env` |
 | `.\setup-cognito.ps1 -FixClientOnly` | Solo corrige los flujos de autenticación del cliente existente (soluciona el error 400 en el login) |
-| `.\setup-db.ps1 -Email <correo> -Name "<nombre>"` | Registra el baseline de migraciones en RDS, agrega `cognito_sub` si no existe y crea el primer administrador |
+| `.\setup-db.ps1 -Email <correo> -Name "<nombre>"` | Registra el baseline de migraciones en RDS y crea el primer administrador |
 
 ## Solución de problemas
 

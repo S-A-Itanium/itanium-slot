@@ -135,9 +135,9 @@ Point `backend/.env` at RDS (uncomment the RDS block, comment the local Docker b
 .\setup-db.ps1 -Email tu@email.com -Name "Tu Nombre"
 ```
 
-The script applies the migration baseline, adds the `cognito_sub` column if missing, and creates
-the first administrator. It prints a temporary password valid for 30 days; the app will ask the
-user to choose a permanent one on first login.
+The script applies all migrations, registers any that were previously tracked as a baseline,
+and creates the first administrator. It prints a temporary password valid for 30 days; the app
+will ask the user to choose a permanent one on first login.
 
 ---
 
@@ -191,10 +191,10 @@ npx prisma migrate resolve --applied 20261213220000_unlink_external_resources_fr
 npx prisma migrate resolve --applied 20261213230000_booking_id
 ```
 
-**Step 3 — Add the `cognito_sub` column if it does not exist yet:**
+**Step 3 — Apply the remaining migrations** (these have SQL and must run normally):
 
 ```powershell
-"ALTER TABLE app_user ADD COLUMN IF NOT EXISTS cognito_sub TEXT UNIQUE;" | npx prisma db execute --stdin
+npx prisma migrate deploy
 ```
 
 After these steps `setup-db.ps1` will run without errors.

@@ -54,22 +54,23 @@ Write-Ok "Build completado."
 Write-Step "[3/4] Aplicando migraciones en RDS..."
 Push-Location $BackendDir
 
-# Marcar las migraciones existentes como aplicadas (por si no estan registradas)
-$migrations = @(
+# Marcar las migraciones anteriores como aplicadas (por si no están registradas)
+# Estas son migraciones de baseline con SQL vacío: se registran sin ejecutarlas.
+$baselines = @(
     "20261212031429_init",
     "20261213000000_init",
     "20261213180000_internal_resource_room",
     "20261213220000_unlink_external_resources_from_rooms",
     "20261213230000_booking_id"
 )
-foreach ($m in $migrations) {
+foreach ($m in $baselines) {
     npx prisma migrate resolve --applied $m 2>&1 | Out-Null
 }
 
-# Agregar columna cognito_sub si no existe
-Write-Info "Verificando columna cognito_sub..."
-$sql = "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS cognito_sub TEXT UNIQUE;"
-$sql | npx prisma db execute --stdin 2>&1 | Out-Null
+# Aplicar las migraciones con SQL que aún no estén aplicadas
+Write-Info "Ejecutando prisma migrate deploy..."
+npx prisma migrate deploy
+if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error "prisma migrate deploy fallido."; exit 1 }
 Write-Ok "Migraciones aplicadas."
 
 Pop-Location
