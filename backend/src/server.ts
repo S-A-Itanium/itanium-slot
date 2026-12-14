@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import Fastify from 'fastify';
 
+import { authenticate, authorize } from './auth.js';
 import { checkConnection, prisma } from './database.js';
 import { HttpError, mapDbError } from './db-errors.js';
 import {
@@ -48,6 +49,13 @@ app.setErrorHandler((error: Error & { validation?: unknown }, request, reply) =>
         });
     }
 
+    // Fastify's own client errors: bad JSON, unsupported media type, body too large
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500)
+    {
+        return reply.code(status).send({ error: error.message });
+    }
+
     const mappedDb = mapDbError(error);
     if (mappedDb)
     {
@@ -68,13 +76,16 @@ await app.register(cors, {
             cb(null, true);
             return;
         }
-        cb(new Error('Not allowed by CORS'), false);
+        cb(null, false);
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
 });
 
 await app.register(websocket);
+
+app.addHook('onRequest', authenticate);
+app.addHook('preHandler', authorize);
 
 app.get('/ws', { websocket: true }, (socket) =>
 {

@@ -1,43 +1,18 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 
 import { useAuth } from '../context/AuthContext';
 
 export function LoginPage()
 {
-    const { api, login, loginAsUser } = useAuth();
+    const { login, completeNewPassword } = useAuth();
 
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
+    const [newPassword, setNewPassword] = useState('');
+    // Set when Cognito asks for a new password before the first sign-in
+    const [session, setSession] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
-
-    // First-time setup if no accounts exist yet
-    const [noUsers, setNoUsers] = useState(false);
-    const [setupName, setSetupName] = useState('');
-    const [setupEmail, setSetupEmail] = useState('');
-    const [setupPassword, setSetupPassword] = useState('');
-    const [setupBusy, setSetupBusy] = useState(false);
-
-    useEffect(() =>
-    {
-        let cancelled = false;
-        api.listUsers()
-            .then((users) =>
-            {
-                if (!cancelled)
-                {
-                    setNoUsers(users.length === 0);
-                }
-            })
-            .catch(() =>
-            {
-                // Ignore if unreachable at boot; login submission will surface message
-            });
-        return () =>
-        {
-            cancelled = true;
-        };
-    }, [api]);
 
     const handleSubmit = async (e: FormEvent) =>
     {
@@ -46,7 +21,14 @@ export function LoginPage()
         setSubmitting(true);
         try
         {
-            await login(email, password);
+            if (session)
+            {
+                await completeNewPassword(email, newPassword, session);
+            }
+            else
+            {
+                setSession(await login(email, password));
+            }
         }
         catch (err)
         {
@@ -58,41 +40,14 @@ export function LoginPage()
         }
     };
 
-    const handleBootstrapAdmin = async (e: FormEvent) =>
-    {
-        e.preventDefault();
-        setError(null);
-        setSetupBusy(true);
-        try
-        {
-            const created = await api.createUser({
-                name: setupName.trim(),
-                email: setupEmail.trim(),
-                password: setupPassword,
-                role: 'Administrator'
-            });
-            loginAsUser(created);
-        }
-        catch (err)
-        {
-            setError(
-                err instanceof Error
-                    ? err.message
-                    : 'Failed to create initial administrator.'
-            );
-        }
-        finally
-        {
-            setSetupBusy(false);
-        }
-    };
-
     return (
         <div className="login-page">
             <div className="login-card">
                 <div className="login-header">
                     <h1 className="login-title">Itanium Slot</h1>
-                    <p className="login-subtitle">Login</p>
+                    <p className="login-subtitle">
+                        {session ? 'Choose your own password to continue' : 'Login'}
+                    </p>
                 </div>
 
                 {error ? (
@@ -101,36 +56,32 @@ export function LoginPage()
                     </div>
                 ) : null}
 
-                {noUsers ? (
-                    <div className="card-raised">
-                        <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                            Initial Setup
-                        </div>
-                        <p className="small muted" style={{ margin: '0 0 12px' }}>
-                            No accounts have been created yet. Create the first
-                            Administrator account to begin.
-                        </p>
-                        <form className="form-stack" onSubmit={handleBootstrapAdmin}>
-                            <label className="field">
-                                <span className="field-label">Admin Name</span>
-                                <input
-                                    className="input"
-                                    type="text"
-                                    required
-                                    value={setupName}
-                                    onChange={(e) => setSetupName(e.target.value)}
-                                    placeholder="Ada Lovelace"
-                                />
-                            </label>
+                <form className="form-stack" onSubmit={handleSubmit}>
+                    {session ? (
+                        <label className="field">
+                            <span className="field-label">New password</span>
+                            <input
+                                className="input"
+                                type="password"
+                                required
+                                minLength={8}
+                                autoComplete="new-password"
+                                value={newPassword}
+                                onChange={(e) => setNewPassword(e.target.value)}
+                            />
+                        </label>
+                    ) : (
+                        <>
                             <label className="field">
                                 <span className="field-label">Mail</span>
                                 <input
                                     className="input"
                                     type="email"
                                     required
-                                    value={setupEmail}
-                                    onChange={(e) => setSetupEmail(e.target.value)}
-                                    placeholder="admin@university.edu"
+                                    autoComplete="email"
+                                    value={email}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                    placeholder="name@university.edu"
                                 />
                             </label>
                             <label className="field">
@@ -138,60 +89,19 @@ export function LoginPage()
                                 <input
                                     className="input"
                                     type="password"
-                                    minLength={4}
                                     required
-                                    value={setupPassword}
-                                    onChange={(e) => setSetupPassword(e.target.value)}
-                                    placeholder="••••••••"
+                                    autoComplete="current-password"
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
                                 />
                             </label>
-                            <button
-                                type="submit"
-                                className="btn btn-primary"
-                                disabled={setupBusy}
-                            >
-                                {setupBusy ? 'Creating Admin...' : 'Create Administrator & Enter'}
-                            </button>
-                        </form>
-                    </div>
-                ) : (
-                    <form className="form-stack" onSubmit={handleSubmit}>
-                        <label className="field">
-                            <span className="field-label">Mail</span>
-                            <input
-                                className="input"
-                                type="email"
-                                required
-                                autoComplete="email"
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                                placeholder="name@university.edu"
-                            />
-                        </label>
+                        </>
+                    )}
 
-                        <label className="field">
-                            <span className="field-label">Password</span>
-                            <input
-                                className="input"
-                                type="password"
-                                required
-                                autoComplete="current-password"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                placeholder="••••••••"
-                            />
-                        </label>
-
-                        <button
-                            type="submit"
-                            className="btn btn-primary"
-                            disabled={submitting}
-                            style={{ marginTop: 4 }}
-                        >
-                            {submitting ? 'Signing in...' : 'Login'}
-                        </button>
-                    </form>
-                )}
+                    <button type="submit" className="btn btn-primary" disabled={submitting} style={{ marginTop: 4 }}>
+                        {submitting ? 'Signing in...' : session ? 'Save and continue' : 'Login'}
+                    </button>
+                </form>
             </div>
         </div>
     );

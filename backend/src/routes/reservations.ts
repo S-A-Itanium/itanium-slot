@@ -457,41 +457,54 @@ const reservationsRoutes: FastifyPluginAsync = async (app) =>
         const userId = BigInt(request.body.user_id);
         const bookingId = randomUUID();
 
-        await prisma.$transaction(async (tx) =>
+        const requestId = await prisma.$transaction(async (tx) =>
         {
-            let requestId: bigint | null = null;
+            // If any resource needs approval, the whole booking goes into one request and
+            // stays pending, so a booking never mixes approved and pending reservations.
+            // Resources the user may reserve directly are pending too until the request is
+            // answered. A resource with no access at all is rejected by the database.
+            let needsRequest = false;
+            for (const item of request.body.items)
+            {
+                const [row] = await tx.$queryRaw<Array<{ access: string | null }>>`
+                    SELECT user_access(${userId}::bigint, ${BigInt(item.resource_id)}::bigint)::text AS access`;
+                if (row?.access === 'REQUEST')
+                {
+                    needsRequest = true;
+                    break;
+                }
+            }
+
+            const createdRequest = needsRequest
+                ? await tx.reservation_request.create({
+                    data: {
+                        requester_id: userId,
+                        request_message: request.body.request_message ?? ''
+                    }
+                })
+                : null;
 
             for (const item of request.body.items)
             {
-                const resourceId = BigInt(item.resource_id);
-                const [row] = await tx.$queryRaw<Array<{ access: string | null }>>`
-                    SELECT user_access(${userId}::bigint, ${resourceId}::bigint)::text AS access`;
-                const needsRequest = row?.access !== 'DIRECT' && row?.access != null;
-
-                if (needsRequest && requestId === null)
-                {
-                    const created = await tx.reservation_request.create({
-                        data: {
-                            requester_id: userId,
-                            request_message: request.body.request_message ?? ''
-                        }
-                    });
-                    requestId = created.id;
-                }
-
                 await insertReservationWithPeriods(tx, {
-                    resource_id: resourceId,
+                    resource_id: BigInt(item.resource_id),
                     user_id: userId,
-                    reservation_request_id: needsRequest ? requestId : null,
+                    reservation_request_id: createdRequest?.id ?? null,
                     quantity: item.quantity,
                     scheduled_period_ids: request.body.scheduled_period_ids.map((id) => BigInt(id)),
                     booking_id: bookingId
                 });
             }
+
+            return createdRequest?.id ?? null;
         });
 
         announce();
-        return reply.code(201).send({ booking_id: bookingId });
+        return reply.code(201).send({
+            booking_id: bookingId,
+            reservation_request_id: requestId,
+            status: requestId === null ? 'Aproved' : 'AwaitingAproval'
+        });
     });
 
     app.put<{ Params: { bookingId: string }; Body: ReplacePeriodsBody }>(

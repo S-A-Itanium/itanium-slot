@@ -1,143 +1,246 @@
-# React + Fastify + PostgreSQL starter
+# Itanium Slot
 
-A clean local full-stack starter intended to be developed locally first and deployed to AWS later.
+Sistema web para **gestionar y reservar los recursos de una universidad**: aulas, equipamiento interno de las aulas y recursos externos prestables (proyectores, notebooks, etc.). Cada rol tiene permisos distintos: algunos recursos se reservan al instante y otros requieren que una Secretaría apruebe una solicitud.
 
-## Stack
+> **Origen del proyecto.** La idea del proyecto, la base de datos, el código del backend y el del frontend fueron **reescritos a partir de nuestro proyecto de grado anterior**. En esta versión se eliminaron funcionalidades, se reemplazaron tecnologías y los esquemas de datos y la infraestructura sufrieron una reestructuración profunda.
 
-- **Frontend:** React, TypeScript, Vite
-- **Backend:** Node.js, TypeScript, Fastify
-- **Database:** PostgreSQL 17 in Docker
-- **Database access:** Prisma ORM 7 with the PostgreSQL `pg` driver adapter
-- **Local API address:** `http://127.0.0.1:3000`
-- **Local frontend address:** `http://localhost:5173`
+## Documentación
 
-This ZIP contains the complete local development project. It does **not** create AWS resources or deploy anything. No AWS charges are incurred by running this project locally.
+| Documento | Contenido |
+| --- | --- |
+| [FEATURES.md](FEATURES.md) | Lista completa de funcionalidades: cuentas, recursos, períodos de clase, reservas, solicitudes, tiempo real y permisos por rol. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Arquitectura de los entornos de desarrollo y producción, infraestructura, tecnologías, modelo de datos y flujos, con diagramas. |
+| [infra/COGNITO.md](infra/COGNITO.md) | Pasos originales para crear el sistema de inicio de sesión (AWS Cognito). |
 
-## Requirements
+## Tecnologías
 
-- Node.js **20.19 or newer** (Node 22 or 24 LTS is suitable)
-- npm (included with Node.js)
-- Docker Desktop running on Windows
-- Git (optional, but recommended)
+| Capa | Tecnología |
+| --- | --- |
+| Frontend | React 19, TypeScript, Vite 7 |
+| Backend | Node.js (≥ 20.19), TypeScript, Fastify 5, WebSocket |
+| Base de datos | PostgreSQL 17 (Docker en desarrollo, Amazon RDS en producción) |
+| Acceso a datos | Prisma ORM 7 con el adaptador `pg` (`@prisma/adapter-pg`) |
+| Autenticación | Amazon Cognito (User Pool) |
+| Producción | AWS Amplify, Amazon CloudFront, AWS Elastic Beanstalk, Amazon RDS, Cognito |
 
-## 1. Configure the local database
+## Estructura del repositorio
 
-Open PowerShell in the extracted project directory.
-
-Create the backend environment file:
-
-```powershell
-Copy-Item backend/.env.example backend/.env
+```text
+.
+├── backend/                 API Fastify + Prisma
+│   ├── prisma/              schema.prisma y migraciones SQL
+│   ├── src/                 servidor, rutas, autorización, tiempo real, scripts
+│   ├── Procfile             comando de arranque en Elastic Beanstalk
+│   └── .ebextensions/       configuración de despliegue de Elastic Beanstalk
+├── frontend/                SPA React (Vite)
+├── infra/
+│   ├── cognito.yaml         plantilla de CloudFormation (User Pool + política IAM)
+│   └── COGNITO.md           guía de Cognito
+├── compose.yaml             PostgreSQL local con Docker
+├── amplify.jsonc            configuración de compilación de Amplify (solo aplica si se conecta Git)
+├── deploy-eb.ps1            empaqueta el backend para Elastic Beanstalk
+├── deploy-amplify.ps1       compila el frontend y genera el ZIP para Amplify
+└── package.json             monorepo con npm workspaces (frontend + backend)
 ```
 
-The example credentials are for local development only. They are not production credentials.
+---
 
-Start PostgreSQL:
+## Primeros pasos
 
-```powershell
-npm run db:up
-```
+### Requisitos comunes
 
-Check that it is running:
+- **Node.js 20.19 o superior** (sirven Node 22 y 24 LTS) y npm.
+- **Git**.
+- **Una cuenta de AWS y AWS CLI configurado.** El inicio de sesión usa Amazon Cognito tanto en desarrollo como en producción; no existe un emulador local. Crear el User Pool en una cuenta de AWS de pruebas es suficiente para desarrollar.
 
-```powershell
-docker compose ps
-```
+Los comandos de ejemplo están escritos para **PowerShell** (Windows). En macOS o Linux reemplaza `Copy-Item` por `cp` y `$env:VARIABLE="..."` por `export VARIABLE="..."`.
 
-## 2. Install dependencies
+### Entorno de desarrollo
 
-From the project root:
+Requiere además **Docker Desktop** en ejecución (para PostgreSQL).
+
+**1. Instalar dependencias** (desde la raíz del proyecto):
 
 ```powershell
 npm install
 ```
 
-## 3. Generate Prisma Client and create the database tables
+**2. Crear el User Pool de Cognito** y leer sus salidas. Usa una única región de AWS en todo el proyecto:
 
-Generate the Prisma client:
+```powershell
+aws cloudformation deploy --template-file infra/cognito.yaml --stack-name itanium-slot-auth --capabilities CAPABILITY_IAM
+aws cloudformation describe-stacks --stack-name itanium-slot-auth --query "Stacks[0].Outputs"
+```
+
+Guarda `UserPoolId` y `ClientId`.
+
+**3. Crear los archivos de entorno:**
+
+```powershell
+Copy-Item backend/.env.example backend/.env
+Copy-Item frontend/.env.example frontend/.env
+```
+
+Completa los valores de Cognito:
+
+| Archivo | Variable | Valor |
+| --- | --- | --- |
+| `backend/.env` | `AWS_REGION` | Región elegida para Cognito |
+| `backend/.env` | `COGNITO_USER_POOL_ID` | Salida `UserPoolId` |
+| `backend/.env` | `COGNITO_CLIENT_ID` | Salida `ClientId` |
+| `frontend/.env` | `VITE_COGNITO_REGION` | Región elegida para Cognito |
+| `frontend/.env` | `VITE_COGNITO_CLIENT_ID` | Salida `ClientId` |
+
+El resto de variables ya apuntan al entorno local (`DATABASE_URL` a PostgreSQL en Docker, la API en `http://127.0.0.1:3000` y el frontend en `http://localhost:5173`). Las credenciales de ejemplo son **solo para desarrollo**.
+
+**4. Levantar PostgreSQL:**
+
+```powershell
+npm run db:up
+docker compose ps
+```
+
+**5. Generar el cliente de Prisma y aplicar las migraciones:**
 
 ```powershell
 npm run db:generate
+npm run db:migrate
 ```
 
-Create the initial migration and tables:
+`db:migrate` ejecuta `prisma migrate deploy`: aplica todas las migraciones existentes (tablas, tipos, funciones, triggers y la matriz de permisos inicial).
+
+**6. Crear el primer administrador.** El sistema nace sin usuarios y las cuentas se crean desde la propia aplicación, por lo que el primer administrador se crea con un script. Necesita credenciales de AWS con permisos de administración sobre el User Pool (por ejemplo, tu perfil de AWS CLI):
 
 ```powershell
-npm run db:migrate --workspace backend -- --name init
+npm run build --workspace backend
+npm run users --workspace backend -- admin tu.correo@universidad.edu "Tu Nombre"
 ```
 
-If you later change `backend/prisma/schema.prisma`, create another migration with a descriptive name, for example:
+El script imprime una **contraseña temporal** (válida 30 días); al iniciar sesión por primera vez la aplicación te pedirá elegir una propia.
 
-```powershell
-npm run db:migrate --workspace backend -- --name add_due_date
-```
-
-Open Prisma Studio to inspect your records:
-
-```powershell
-npm run db:studio
-```
-
-## 4. Start the application
-
-From the project root:
+**7. Iniciar la aplicación:**
 
 ```powershell
 npm run dev
 ```
 
-This starts both services:
-
-- Frontend: `http://localhost:5173`
-- Backend health check: `http://127.0.0.1:3000/health`
-- Backend task API: `http://127.0.0.1:3000/api/tasks`
-
-Press `Ctrl+C` to stop both development servers.
-
-## API endpoints
-
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| GET | `/health` | Health check |
-| GET | `/api/tasks` | List tasks |
-| POST | `/api/tasks` | Create a task |
-| PATCH | `/api/tasks/:id` | Update a task |
-| DELETE | `/api/tasks/:id` | Delete a task |
-
-The backend applies CORS once, globally, for the two local Vite origins (`localhost:5173` and `127.0.0.1:5173`). It handles OPTIONS preflight requests automatically. There is no Vite proxy.
-
-## Useful commands
-
-| Command | Purpose |
+| Servicio | Dirección |
 | --- | --- |
-| `npm run dev` | Start frontend and backend |
-| `npm run db:up` | Start PostgreSQL |
-| `npm run db:down` | Stop containers; keep database volume |
-| `npm run db:logs` | Follow PostgreSQL logs |
-| `npm run db:generate` | Regenerate Prisma Client |
-| `npm run db:migrate` | Run Prisma migrations (normally pass a migration name) |
-| `npm run db:studio` | Open Prisma Studio |
-| `npm run build` | Build backend and frontend |
+| Frontend | <http://localhost:5173> |
+| API | <http://127.0.0.1:3000> |
+| Estado de la API | <http://127.0.0.1:3000/health> |
 
-**Data warning:** `npm run db:down` preserves your database data. `docker compose down -v` deletes the PostgreSQL volume and all data stored in it. Do not run the latter unless you intentionally want to erase the local database.
+`Ctrl+C` detiene ambos servidores. Desde la aplicación, el administrador puede crear el resto de las cuentas, los recursos y los períodos de clase (consulta [FEATURES.md](FEATURES.md)).
 
-## Configuration
+> **Datos:** `npm run db:down` conserva los datos de la base. `docker compose down -v` **borra el volumen** de PostgreSQL y todo su contenido; no lo ejecutes salvo que quieras empezar de cero.
 
-`backend/.env.example` contains the local PostgreSQL connection string. Copy it to `backend/.env` before running Prisma or the backend.
+### Entorno de producción
 
-The frontend API address is configured in `frontend/.env.example`. The application defaults to `http://127.0.0.1:3000` if that file is absent. To use the example file:
+La producción se compone de **Amplify** (frontend), **CloudFront** (HTTPS hacia la API), **Elastic Beanstalk** (backend), **RDS** (PostgreSQL) y **Cognito** (cuentas). El diagrama completo y el porqué de cada decisión están en [ARCHITECTURE.md](ARCHITECTURE.md). Usa **la misma región de AWS** para todos los servicios.
+
+**1. Cognito.** Crea el User Pool como en el paso 2 del entorno de desarrollo y anota `UserPoolId`, `ClientId` y `BackendPolicyArn`.
+
+**2. Base de datos (RDS).** Crea una instancia de Amazon RDS for PostgreSQL 17 (la misma versión que en desarrollo) con una base de datos llamada `appdb`; el despliegue de referencia usa la región `us-east-2`. Habilita el acceso público **solo de forma temporal** para poder aplicar las migraciones desde tu máquina:
 
 ```powershell
-Copy-Item frontend/.env.example frontend/.env
+$env:DATABASE_URL = "postgresql://USUARIO:CLAVE@HOST:5432/appdb?schema=public&sslmode=no-verify"
+npm run db:migrate
 ```
 
-Vite must be restarted after changing frontend environment variables.
+> Se usa `sslmode=no-verify` en lugar de `sslmode=require` porque el adaptador `pg` de Prisma no usa el almacén de certificados del sistema para validar la cadena de RDS y falla con el error `P1011`. La conexión sigue cifrada; solo se omite la verificación de la cadena de certificados.
 
-## Security and AWS
+Cuando termines, **restringe el acceso público** de RDS al grupo de seguridad de Elastic Beanstalk. Cada vez que cambie el esquema, ejecuta `npm run db:migrate` **antes** de subir una nueva versión del backend.
 
-- The local PostgreSQL port is bound to `127.0.0.1`, not exposed to your LAN.
-- The Fastify server listens on `127.0.0.1` for local development.
-- The CORS allowlist is deliberately limited to the local frontend origins.
-- Do not put database credentials or AWS secrets in frontend environment variables. Anything prefixed with `VITE_` is bundled into browser code.
-- Do not expose this unauthenticated example API publicly.
-- AWS deployment (private RDS networking, backend deployment, frontend hosting, authentication, and production CORS settings) is a separate step and is intentionally not included in this local starter.
+**3. Backend (Elastic Beanstalk).** Crea una aplicación y un entorno **Node.js sobre Amazon Linux 2023** con el preset de **instancia única (apto para Free Tier)** y adjunta `BackendPolicyArn` al rol de la instancia (permite al backend administrar las cuentas de Cognito). Genera el paquete y súbelo desde la consola con *Upload and deploy*:
+
+```powershell
+.\deploy-eb.ps1
+```
+
+El script compila el backend, instala solo las dependencias de producción dentro del paquete y genera `backend-deploy.zip`. Configura estas **propiedades de entorno** en *Configuration → Environment properties* (nunca las guardes en el repositorio; `backend/.env.production.example` es solo documentación):
+
+| Variable | Valor |
+| --- | --- |
+| `DATABASE_URL` | `postgresql://USUARIO:CLAVE@HOST:5432/appdb?schema=public&sslmode=no-verify` |
+| `PORT` | `8080`. El Nginx de Elastic Beanstalk reenvía el puerto 80 al 8080; con otro valor (por ejemplo 3000) el health check falla y el entorno queda en *Degraded* |
+| `FRONTEND_URL` | URL del frontend en Amplify, por ejemplo `https://rama--app.amplifyapp.com` |
+| `AWS_REGION` | Región de Cognito |
+| `COGNITO_USER_POOL_ID` | Salida `UserPoolId` |
+| `COGNITO_CLIENT_ID` | Salida `ClientId` |
+
+Dos detalles del paquete que conviene conocer:
+
+- **Incluye `node_modules`.** Prisma descarga un binario nativo durante `npm install`; en una instancia `t3.micro` eso supera el tiempo máximo de despliegue de Elastic Beanstalk (`TimedOut: 1`). El paquete ya lleva las dependencias de producción instaladas, así que la instancia nunca ejecuta `npm install`.
+- **Usa un `Procfile`** (`web: node dist/server.js`). En Amazon Linux 2023 el espacio de nombres `NodeCommand` de `.ebextensions` no existe, y el comando de inicio se define con el `Procfile`.
+
+**4. CloudFront.** Crea una distribución cuyo origen sea el dominio de Elastic Beanstalk usando **solo HTTP (puerto 80)**:
+
+| Ajuste | Valor |
+| --- | --- |
+| Protocolo del origen | Solo HTTP (puerto 80) |
+| Métodos HTTP permitidos | `GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE` |
+| Política de caché | `CachingDisabled` |
+| Política de solicitud al origen | `AllViewer` |
+| WAF | Desactivado |
+
+CloudFront resuelve el problema de *Mixed Content*: Amplify sirve el frontend por HTTPS, pero Elastic Beanstalk no tiene certificado propio. `CachingDisabled` evita respuestas obsoletas de la API y `AllViewer` hace que el encabezado `Origin` llegue a Fastify (necesario para CORS) junto con `Authorization` (el token de Cognito). La URL resultante `https://xxxx.cloudfront.net` es la dirección pública de la API y el valor de `VITE_API_URL`.
+
+**5. Frontend (Amplify).** Amplify **no está conectado a Git**: cada vez que cambia el frontend se compila en tu máquina y se sube el resultado como un ZIP. Crea `frontend/.env.production` (ignorado por Git) a partir de `frontend/.env.production.example`:
+
+```powershell
+Copy-Item frontend/.env.production.example frontend/.env.production
+```
+
+| Variable | Valor |
+| --- | --- |
+| `VITE_API_URL` | URL de CloudFront |
+| `VITE_COGNITO_REGION` | Región de Cognito |
+| `VITE_COGNITO_CLIENT_ID` | Salida `ClientId` |
+
+> Todo lo que empieza con `VITE_` queda incluido en el código que descarga el navegador. **Nunca** pongas secretos ahí.
+
+Compila y genera el ZIP (el script comprueba que las variables estén completas):
+
+```powershell
+.\deploy-amplify.ps1
+```
+
+Después, en la consola de Amplify, ve a *Deployments → Create deployment*, elige **My file contains built assets**, sube `frontend-deploy.zip` y selecciona el entorno `preview`.
+
+> No uses **Redeploy** sobre un despliegue existente: vuelve a publicar el ZIP viejo sin recompilar.
+
+**6. Primer administrador.** Ejecuta el script del paso 6 del entorno de desarrollo con las variables de producción (`DATABASE_URL`, `AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`) y credenciales de AWS válidas, ya sea desde tu máquina con acceso a RDS o desde la instancia de Elastic Beanstalk. Si existen cuentas anteriores a Cognito, vincúlalas con `npm run users --workspace backend -- import`; ambos comandos imprimen contraseñas temporales.
+
+### Actualizar producción
+
+| Qué cambió | Qué hacer |
+| --- | --- |
+| Solo el backend | Si cambió el esquema de Prisma, `npm run db:migrate` contra RDS primero. Luego `.\deploy-eb.ps1` y subir `backend-deploy.zip` en Elastic Beanstalk (*Upload and deploy*). |
+| Solo el frontend | `.\deploy-amplify.ps1` y subir `frontend-deploy.zip` en Amplify (*Create deployment*). |
+| Ambos | Migrar, luego desplegar el backend y por último el frontend. |
+
+---
+
+## Comandos útiles
+
+| Comando | Descripción |
+| --- | --- |
+| `npm run dev` | Inicia backend y frontend en modo desarrollo |
+| `npm run build` | Compila backend y frontend |
+| `npm run db:up` | Inicia PostgreSQL en Docker |
+| `npm run db:down` | Detiene los contenedores y conserva los datos |
+| `npm run db:logs` | Sigue los registros de PostgreSQL |
+| `npm run db:generate` | Regenera el cliente de Prisma |
+| `npm run db:migrate` | Aplica las migraciones (`prisma migrate deploy`) |
+| `npm run db:studio` | Abre Prisma Studio para inspeccionar los datos |
+| `npm run users --workspace backend -- admin <correo> "<nombre>"` | Crea el primer administrador (requiere `npm run build --workspace backend`) |
+| `npm run users --workspace backend -- import` | Vincula con Cognito las cuentas que no tienen acceso aún |
+| `.\deploy-eb.ps1` | Genera `backend-deploy.zip` para Elastic Beanstalk |
+| `.\deploy-amplify.ps1` | Compila el frontend y genera `frontend-deploy.zip` para Amplify |
+
+## Seguridad
+
+- Toda la API, salvo `/`, `/health`, `/api/time` y `/ws`, exige un token de acceso de Cognito válido; los permisos de cada rol se validan en el backend, no en el frontend.
+- Nunca subas `.env` ni `.env.production` al repositorio (ya están ignorados); solo se versionan los archivos `*.example`.
+- El puerto de PostgreSQL local está enlazado a `127.0.0.1`, por lo que no queda expuesto en tu red.
+- En producción, limita el acceso público a RDS: ábrelo únicamente mientras aplicas las migraciones desde tu máquina y restríngelo después al grupo de seguridad de Elastic Beanstalk.

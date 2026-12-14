@@ -14,6 +14,7 @@ import {
     DEFAULT_API_URL,
     type ApiClient
 } from '../services/apiClient';
+import { chooseNewPassword, SESSION_EXPIRED, signIn, signOut } from '../services/cognito';
 import { useRealtime } from './RealtimeContext';
 import type { PermissionMatrixRow, User } from '../types/domain';
 
@@ -25,8 +26,8 @@ type AuthContextValue = {
     permissionMatrix: PermissionMatrixRow[];
     openRequestCount: number;
     initializing: boolean;
-    login: (email: string, password: string) => Promise<void>;
-    loginAsUser: (user: User) => void;
+    login: (email: string, password: string) => Promise<string | null>;
+    completeNewPassword: (email: string, password: string, session: string) => Promise<void>;
     logout: () => void;
     refreshUser: () => Promise<void>;
     refreshOpenRequestsCount: () => Promise<void>;
@@ -140,12 +141,11 @@ export function AuthProvider({ children }: { children: ReactNode })
         async function bootstrap()
         {
             setInitializing(true);
-            await refreshPermissionMatrix();
             if (user)
             {
                 try
                 {
-                    const fresh = await api.getUser(user.id);
+                    const fresh = await api.getMe();
                     if (!cancelled)
                     {
                         setUser(fresh);
@@ -154,7 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode })
                 }
                 catch (err)
                 {
-                    if (!cancelled && err instanceof ApiError && err.status === 404)
+                    if (!cancelled && err instanceof ApiError && [401, 403].includes(err.status))
                     {
                         setUser(null);
                         saveStoredUser(null);
@@ -176,6 +176,12 @@ export function AuthProvider({ children }: { children: ReactNode })
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [api]);
 
+    // The matrix needs a signed-in user
+    useEffect(() =>
+    {
+        if (user) void refreshPermissionMatrix();
+    }, [user?.id, refreshPermissionMatrix]);
+
     useEffect(() =>
     {
         void refreshOpenRequestsCount();
@@ -196,53 +202,57 @@ export function AuthProvider({ children }: { children: ReactNode })
         });
     }, [subscribe, refreshOpenRequestsCount, refreshUser, user]);
 
-    const loginAsUser = useCallback((nextUser: User) =>
+    const loadMe = useCallback(async () =>
     {
-        setUser(nextUser);
-        saveStoredUser(nextUser);
-    }, []);
+        try
+        {
+            const me = await api.getMe();
+            setUser(me);
+            saveStoredUser(me);
+        }
+        catch (err)
+        {
+            signOut();
+            throw err;
+        }
+    }, [api]);
 
     const login = useCallback(
         async (email: string, password: string) =>
         {
-            const trimmedEmail = email.trim();
-            if (!trimmedEmail || !password)
+            if (!email.trim() || !password)
             {
                 throw new Error('Please enter both email and password.');
             }
-
-            try
-            {
-                const loggedIn = await api.login(trimmedEmail, password);
-                loginAsUser(loggedIn);
-            }
-            catch (err)
-            {
-                if (err instanceof ApiError && err.status === 404)
-                {
-                    const users = await api.listUsers();
-                    const found = users.find(
-                        (u) => u.email.toLowerCase() === trimmedEmail.toLowerCase()
-                    );
-                    if (!found)
-                    {
-                        throw new Error('Invalid email or password.');
-                    }
-                    loginAsUser(found);
-                    return;
-                }
-                throw err;
-            }
+            const session = await signIn(email.trim(), password);
+            if (!session) await loadMe();
+            return session;
         },
-        [api, loginAsUser]
+        [loadMe]
+    );
+
+    const completeNewPassword = useCallback(
+        async (email: string, password: string, session: string) =>
+        {
+            await chooseNewPassword(email.trim(), password, session);
+            await loadMe();
+        },
+        [loadMe]
     );
 
     const logout = useCallback(() =>
     {
+        signOut();
         setUser(null);
         setOpenRequestCount(0);
         saveStoredUser(null);
     }, []);
+
+    useEffect(() =>
+    {
+        window.addEventListener(SESSION_EXPIRED, logout);
+        return () => window.removeEventListener(SESSION_EXPIRED, logout);
+    }, [logout]);
 
     return (
         <AuthContext.Provider
@@ -253,7 +263,7 @@ export function AuthProvider({ children }: { children: ReactNode })
                 openRequestCount,
                 initializing,
                 login,
-                loginAsUser,
+                completeNewPassword,
                 logout,
                 refreshUser,
                 refreshOpenRequestsCount,

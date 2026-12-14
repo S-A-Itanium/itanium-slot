@@ -1,3 +1,4 @@
+import { getAccessToken, SESSION_EXPIRED } from './cognito';
 import type {
     ClassPeriod,
     InternalAllocation,
@@ -124,6 +125,12 @@ async function request<T>(
         serializedBody = JSON.stringify(options.body);
     }
 
+    const token = await getAccessToken();
+    if (token)
+    {
+        headers.Authorization = `Bearer ${token}`;
+    }
+
     let response: Response;
     try
     {
@@ -160,6 +167,11 @@ async function request<T>(
         }
     }
 
+    if (response.status === 401 && token)
+    {
+        window.dispatchEvent(new Event(SESSION_EXPIRED));
+    }
+
     if (!response.ok)
     {
         const rawMessage =
@@ -191,11 +203,7 @@ export function createApiClient(baseUrl: string = DEFAULT_API_URL)
         getPermissionMatrix: () =>
             request<PermissionMatrixRow[]>(baseUrl, '/api/permission-matrix'),
 
-        login: (email: string, password: string) =>
-            request<User>(baseUrl, '/api/auth/login', {
-                method: 'POST',
-                body: { email, password }
-            }),
+        getMe: () => request<User>(baseUrl, '/api/me'),
 
         listUsers: (role?: UserRole) =>
             request<User[]>(
@@ -315,7 +323,11 @@ export function createApiClient(baseUrl: string = DEFAULT_API_URL)
             request_message?: string;
             items: Array<{ resource_id: number; quantity: number }>;
         }) =>
-            request<{ booking_id: string }>(baseUrl, '/api/bookings', {
+            request<{
+                booking_id: string;
+                reservation_request_id: number | null;
+                status: 'Aproved' | 'AwaitingAproval';
+            }>(baseUrl, '/api/bookings', {
                 method: 'POST',
                 body: input
             }),
