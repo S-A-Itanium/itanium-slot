@@ -73,7 +73,16 @@ Copy-Item backend/.env.example backend/.env
 Copy-Item frontend/.env.example frontend/.env
 ```
 
-El resto de variables ya apuntan al entorno local (`DATABASE_URL` a PostgreSQL en Docker, la API en `http://127.0.0.1:3000` y el frontend en `http://localhost:5173`). Las credenciales de ejemplo son **solo para desarrollo**.
+Hay cuatro archivos de ejemplo en el repositorio:
+
+| Archivo | Para qué | Cómo usar |
+| --- | --- | --- |
+| `backend/.env.example` | Desarrollo local (Docker) | Copiar a `backend/.env` |
+| `backend/.env.production.example` | Referencia de las variables de EB | No se copia — es solo documentación. Las variables van en EB → Configuration → Environment properties |
+| `frontend/.env.example` | Desarrollo local | Copiar a `frontend/.env` |
+| `frontend/.env.production.example` | Build de producción para Amplify | Copiar a `frontend/.env.production`, completar los valores reales y ejecutar `.\deploy-amplify.ps1` |
+
+Cuando necesites apuntar `backend/.env` a RDS (por ejemplo para correr `setup-db.ps1`), descomenta el bloque RDS y comenta el bloque Docker. Volvé al bloque Docker cuando termines.
 
 **3. Crear el User Pool de Cognito** y escribir los IDs en los archivos de entorno:
 
@@ -205,7 +214,13 @@ Después, en la consola de Amplify, ve a *Deployments → Create deployment*, el
 
 > No uses **Redeploy** sobre un despliegue existente: vuelve a publicar el ZIP viejo sin recompilar.
 
-**6. Primer administrador.** Ejecuta el script del paso 6 del entorno de desarrollo con las variables de producción (`DATABASE_URL`, `AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`) y credenciales de AWS válidas, ya sea desde tu máquina con acceso a RDS o desde la instancia de Elastic Beanstalk. Si existen cuentas anteriores a Cognito, vincúlalas con `npm run users --workspace backend -- import`; ambos comandos imprimen contraseñas temporales.
+**6. Primer administrador.** Apunta `backend/.env` a RDS (descomenta el bloque RDS, comenta el bloque Docker local), asegúrate de que las credenciales de AWS estén activas (`aws login`) y ejecuta:
+
+```powershell
+.\setup-db.ps1 -Email tu.correo@universidad.edu -Name "Tu Nombre"
+```
+
+El script registra las migraciones existentes como aplicadas, agrega la columna `cognito_sub` si no existe y crea el primer administrador en Cognito y en la base. Imprime una **contraseña temporal** válida 30 días; al iniciar sesión por primera vez la aplicación pedirá elegir una propia. Si existen cuentas anteriores a Cognito, vincúlalas con `npm run users --workspace backend -- import`. Cuando termines, vuelve a dejar el bloque Docker local activo en `backend/.env`.
 
 ### Actualizar producción
 
@@ -214,6 +229,7 @@ Después, en la consola de Amplify, ve a *Deployments → Create deployment*, el
 | Solo el backend | Si cambió el esquema de Prisma, `npm run db:migrate` contra RDS primero. Luego `.\deploy-eb.ps1` y subir `backend-deploy.zip` en Elastic Beanstalk (*Upload and deploy*). |
 | Solo el frontend | `.\deploy-amplify.ps1` y subir `frontend-deploy.zip` en Amplify (*Create deployment*). |
 | Ambos | Migrar, luego desplegar el backend y por último el frontend. |
+| El historial de migraciones no está sincronizado con RDS | Correr `.\setup-db.ps1` en lugar de `npm run db:migrate`. El script registra las migraciones existentes, agrega columnas faltantes y no toca los datos. Ver `infra/COGNITO.md` para el procedimiento detallado. |
 
 ---
 
@@ -235,6 +251,7 @@ Después, en la consola de Amplify, ve a *Deployments → Create deployment*, el
 | `.\deploy-amplify.ps1` | Compila el frontend y genera `frontend-deploy.zip` para Amplify |
 | `.\setup-cognito.ps1` | Despliega el User Pool de Cognito, verifica los flujos de autenticación y actualiza los archivos `.env` |
 | `.\setup-cognito.ps1 -FixClientOnly` | Solo corrige los flujos de autenticación del cliente existente (soluciona el error 400 en el login) |
+| `.\setup-db.ps1 -Email <correo> -Name "<nombre>"` | Registra el baseline de migraciones en RDS, agrega `cognito_sub` si no existe y crea el primer administrador |
 
 ## Solución de problemas
 
