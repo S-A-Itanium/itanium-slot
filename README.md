@@ -35,9 +35,10 @@ Sistema web para **gestionar y reservar los recursos de una universidad**: aulas
 ├── frontend/                SPA React (Vite)
 ├── infra/
 │   ├── cognito.yaml         plantilla de CloudFormation (User Pool + política IAM)
-│   └── COGNITO.md           guía de Cognito
+│   └── COGNITO.md           guía de Cognito (setup, solución de problemas)
 ├── compose.yaml             PostgreSQL local con Docker
 ├── amplify.jsonc            configuración de compilación de Amplify (solo aplica si se conecta Git)
+├── setup-cognito.ps1        crea/actualiza el User Pool y corrige los flujos de autenticación
 ├── deploy-eb.ps1            empaqueta el backend para Elastic Beanstalk
 ├── deploy-amplify.ps1       compila el frontend y genera el ZIP para Amplify
 └── package.json             monorepo con npm workspaces (frontend + backend)
@@ -65,33 +66,22 @@ Requiere además **Docker Desktop** en ejecución (para PostgreSQL).
 npm install
 ```
 
-**2. Crear el User Pool de Cognito** y leer sus salidas. Usa una única región de AWS en todo el proyecto:
-
-```powershell
-aws cloudformation deploy --template-file infra/cognito.yaml --stack-name itanium-slot-auth --capabilities CAPABILITY_IAM
-aws cloudformation describe-stacks --stack-name itanium-slot-auth --query "Stacks[0].Outputs"
-```
-
-Guarda `UserPoolId` y `ClientId`.
-
-**3. Crear los archivos de entorno:**
+**2. Crear los archivos de entorno:**
 
 ```powershell
 Copy-Item backend/.env.example backend/.env
 Copy-Item frontend/.env.example frontend/.env
 ```
 
-Completa los valores de Cognito:
-
-| Archivo | Variable | Valor |
-| --- | --- | --- |
-| `backend/.env` | `AWS_REGION` | Región elegida para Cognito |
-| `backend/.env` | `COGNITO_USER_POOL_ID` | Salida `UserPoolId` |
-| `backend/.env` | `COGNITO_CLIENT_ID` | Salida `ClientId` |
-| `frontend/.env` | `VITE_COGNITO_REGION` | Región elegida para Cognito |
-| `frontend/.env` | `VITE_COGNITO_CLIENT_ID` | Salida `ClientId` |
-
 El resto de variables ya apuntan al entorno local (`DATABASE_URL` a PostgreSQL en Docker, la API en `http://127.0.0.1:3000` y el frontend en `http://localhost:5173`). Las credenciales de ejemplo son **solo para desarrollo**.
+
+**3. Crear el User Pool de Cognito** y escribir los IDs en los archivos de entorno:
+
+```powershell
+.\setup-cognito.ps1
+```
+
+El script despliega la plantilla CloudFormation `infra/cognito.yaml`, se asegura de que el cliente tenga los flujos de autenticación correctos habilitados, y escribe `AWS_REGION`, `COGNITO_USER_POOL_ID` y `COGNITO_CLIENT_ID` en `backend/.env` y `VITE_COGNITO_REGION` y `VITE_COGNITO_CLIENT_ID` en `frontend/.env` automáticamente. Para usar una región distinta a `us-east-2`, pasa `-Region <región>`. Consulta [`infra/COGNITO.md`](infra/COGNITO.md) para más detalles y para solucionar problemas de configuración.
 
 **4. Levantar PostgreSQL:**
 
@@ -138,7 +128,13 @@ npm run dev
 
 La producción se compone de **Amplify** (frontend), **CloudFront** (HTTPS hacia la API), **Elastic Beanstalk** (backend), **RDS** (PostgreSQL) y **Cognito** (cuentas). El diagrama completo y el porqué de cada decisión están en [ARCHITECTURE.md](ARCHITECTURE.md). Usa **la misma región de AWS** para todos los servicios.
 
-**1. Cognito.** Crea el User Pool como en el paso 2 del entorno de desarrollo y anota `UserPoolId`, `ClientId` y `BackendPolicyArn`.
+**1. Cognito.** Crea el User Pool con el script y anota `BackendPolicyArn`:
+
+```powershell
+.\setup-cognito.ps1 -Region <región>
+```
+
+El script despliega la plantilla CloudFormation, verifica los flujos de autenticación del cliente y escribe los IDs en los archivos `.env` si existen. Consulta [`infra/COGNITO.md`](infra/COGNITO.md) para la configuración de producción y para solucionar el error 400 en el inicio de sesión.
 
 **2. Base de datos (RDS).** Crea una instancia de Amazon RDS for PostgreSQL 17 (la misma versión que en desarrollo) con una base de datos llamada `appdb`; el despliegue de referencia usa la región `us-east-2`. Habilita el acceso público **solo de forma temporal** para poder aplicar las migraciones desde tu máquina:
 
@@ -237,6 +233,30 @@ Después, en la consola de Amplify, ve a *Deployments → Create deployment*, el
 | `npm run users --workspace backend -- import` | Vincula con Cognito las cuentas que no tienen acceso aún |
 | `.\deploy-eb.ps1` | Genera `backend-deploy.zip` para Elastic Beanstalk |
 | `.\deploy-amplify.ps1` | Compila el frontend y genera `frontend-deploy.zip` para Amplify |
+| `.\setup-cognito.ps1` | Despliega el User Pool de Cognito, verifica los flujos de autenticación y actualiza los archivos `.env` |
+| `.\setup-cognito.ps1 -FixClientOnly` | Solo corrige los flujos de autenticación del cliente existente (soluciona el error 400 en el login) |
+
+## Solución de problemas
+
+### Error 400 al iniciar sesión (Bad Request a Cognito)
+
+El cliente de la aplicación de Cognito no tiene el flujo `USER_PASSWORD_AUTH` habilitado.
+Corrígelo en un solo comando:
+
+```powershell
+.\setup-cognito.ps1 -FixClientOnly
+```
+
+Consulta [`infra/COGNITO.md`](infra/COGNITO.md) para la explicación completa y las alternativas manuales.
+
+### El cliente de Cognito tiene un secreto de cliente
+
+Si el cliente fue creado manualmente con *Generate client secret* activado, el frontend no puede
+autenticarse (no puede calcular el `SECRET_HASH` requerido). El script detecta esta situación e
+imprime un error. La única solución es crear un cliente nuevo sin secreto y actualizar las
+variables `COGNITO_CLIENT_ID` / `VITE_COGNITO_CLIENT_ID` con el nuevo ID.
+
+---
 
 ## Seguridad
 

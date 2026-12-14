@@ -1,20 +1,135 @@
 # Cognito setup
 
-Pick one AWS region and use it everywhere.
+Itanium Slot uses an **Amazon Cognito User Pool** for authentication.
+The User Pool is created with the CloudFormation template `infra/cognito.yaml` and configured
+automatically by `setup-cognito.ps1`.
 
-1. Create the user pool:
-   `aws cloudformation deploy --template-file infra/cognito.yaml --stack-name itanium-slot-auth --capabilities CAPABILITY_IAM`
-2. Read the outputs:
-   `aws cloudformation describe-stacks --stack-name itanium-slot-auth --query "Stacks[0].Outputs"`
-3. Attach `BackendPolicyArn` to the Elastic Beanstalk instance role.
-4. Elastic Beanstalk environment variables: `AWS_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`.
-5. Amplify environment variables: `VITE_COGNITO_REGION`, `VITE_COGNITO_CLIENT_ID`.
-6. CloudFront in front of the API must forward the `Authorization` header: use the
-   `CachingDisabled` cache policy with the `AllViewer` origin request policy.
-7. Migrate the database (`npm run db:migrate`), then, from the backend on the server:
-   - existing accounts: `npm run users -- import`
-   - first administrator of an empty system: `npm run users -- admin you@university.edu "Your Name"`
+---
 
-Both commands print temporary passwords (valid 30 days). Users choose their own at first sign-in.
-For local development, put the same values in `backend/.env` and `frontend/.env`, run
-`npm run build --workspace backend` before `npm run users`, and configure AWS credentials.
+## Quickstart
+
+Run once from the repository root (AWS CLI must be installed and configured):
+
+```powershell
+.\setup-cognito.ps1
+```
+
+The script:
+
+1. Deploys (or updates) the CloudFormation stack `itanium-slot-auth` in `us-east-2`.
+2. Reads `UserPoolId`, `ClientId`, and `BackendPolicyArn` from the stack outputs.
+3. Ensures the app client has the required auth flows enabled
+   (`ALLOW_USER_PASSWORD_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`, `ALLOW_USER_SRP_AUTH`).
+4. Writes `AWS_REGION`, `COGNITO_USER_POOL_ID`, and `COGNITO_CLIENT_ID` into `backend/.env`
+   and `VITE_COGNITO_REGION` and `VITE_COGNITO_CLIENT_ID` into `frontend/.env`
+   (only if those files already exist).
+
+To use a different region:
+
+```powershell
+.\setup-cognito.ps1 -Region eu-west-1
+```
+
+---
+
+## Fixing a misconfigured client (without redeploying the stack)
+
+If you get a **400 Bad Request** on the login page with a body like:
+
+```json
+{"AuthFlow":"USER_PASSWORD_AUTH","ClientId":"...","AuthParameters":{"USERNAME":"...","PASSWORD":"..."}}
+```
+
+the app client does not have `USER_PASSWORD_AUTH` enabled.  Fix it in one command:
+
+```powershell
+.\setup-cognito.ps1 -FixClientOnly
+```
+
+This reads the pool and client IDs from the existing stack and calls
+`update-user-pool-client` to add the missing auth flows.  Nothing else is changed.
+
+### Manual equivalent (AWS CLI)
+
+```powershell
+aws cognito-idp update-user-pool-client `
+  --user-pool-id  <UserPoolId> `
+  --client-id     <ClientId> `
+  --explicit-auth-flows ALLOW_USER_PASSWORD_AUTH ALLOW_REFRESH_TOKEN_AUTH ALLOW_USER_SRP_AUTH `
+  --region        us-east-2
+```
+
+### Manual equivalent (AWS Console)
+
+1. **Cognito → User Pools → your pool → App integration → App clients** → click your client.
+2. Under **Authentication flows** enable:
+   - `ALLOW_USER_PASSWORD_AUTH`
+   - `ALLOW_REFRESH_TOKEN_AUTH`
+   - `ALLOW_USER_SRP_AUTH`
+3. **Save changes**.
+
+---
+
+## Why USER_PASSWORD_AUTH returns 400
+
+Cognito App Clients whitelist auth flows explicitly.  `USER_PASSWORD_AUTH` is **off by default**
+on clients created after mid-2023.  The CloudFormation template in this repo always sets it, but
+if the client was created manually, or the stack was imported, the flow may be missing.
+
+A second cause is a **client secret**.  If the app client was created with *Generate client
+secret* enabled, Cognito requires a `SECRET_HASH` parameter on every auth call.  The frontend
+makes unauthenticated calls directly to Cognito and cannot compute that hash.  The script
+detects this and prints an error.  The only fix is to create a new client without a secret
+(`GenerateSecret: false`) and update `COGNITO_CLIENT_ID` / `VITE_COGNITO_CLIENT_ID`.
+You cannot remove a secret from an existing client.
+
+---
+
+## What the CloudFormation template creates
+
+| Resource | Details |
+| --- | --- |
+| `UserPool` | Pool named `itanium-slot`.  Username attribute is `email` (case-insensitive).  Only admins can create users.  Password: 8-char minimum, no complexity requirements.  Temporary passwords valid 30 days. |
+| `WebClient` | App client `itanium-slot-web`.  No client secret.  Auth flows: `ALLOW_USER_PASSWORD_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`.  Token revocation enabled.  User-existence errors suppressed. |
+| `BackendPolicy` | IAM Managed Policy with `AdminCreateUser`, `AdminGetUser`, `AdminSetUserPassword`, `AdminUpdateUserAttributes`, `AdminDeleteUser` on the User Pool.  Attach this to the Elastic Beanstalk instance role. |
+
+The User Pool has `DeletionPolicy: Retain`, so deleting the stack does **not** delete the pool or its accounts.
+
+---
+
+## Production setup
+
+After running `.\setup-cognito.ps1`, do the following once:
+
+1. **Attach `BackendPolicyArn`** to the Elastic Beanstalk instance role
+   (the script prints the ARN).
+
+2. Set these environment variables in **Elastic Beanstalk → Configuration → Environment properties**:
+
+   | Variable | Value |
+   | --- | --- |
+   | `AWS_REGION` | Region where the User Pool lives |
+   | `COGNITO_USER_POOL_ID` | Stack output `UserPoolId` |
+   | `COGNITO_CLIENT_ID` | Stack output `ClientId` |
+
+3. Set these in **`frontend/.env.production`** (read at compile time by `deploy-amplify.ps1`):
+
+   | Variable | Value |
+   | --- | --- |
+   | `VITE_COGNITO_REGION` | Same region |
+   | `VITE_COGNITO_CLIENT_ID` | Stack output `ClientId` |
+
+4. Apply database migrations and create the first administrator — see the README.
+
+---
+
+## Local development
+
+The same User Pool is used in development.  `setup-cognito.ps1` writes the values into
+`backend/.env` and `frontend/.env` automatically.  The backend also needs AWS credentials
+to call the Cognito admin SDK (create/update/delete accounts); configure them with
+`aws configure` or by setting `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION`
+in `backend/.env`.
+
+The backend never receives passwords.  The frontend authenticates directly with Cognito and
+passes only the resulting access token to the API.

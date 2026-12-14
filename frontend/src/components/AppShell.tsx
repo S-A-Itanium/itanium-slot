@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 
+import { ConfirmDialog } from './ConfirmDialog';
 import { useAuth } from '../context/AuthContext';
 import { useRealtime } from '../context/RealtimeContext';
 import {
@@ -37,6 +38,7 @@ export function AppShell({
     const { connected, serverDate, serverTimeStr } = useRealtime();
     const [menuOpen, setMenuOpen] = useState(false);
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+    const [confirmLogout, setConfirmLogout] = useState(false);
 
     if (!user) return null;
 
@@ -165,7 +167,7 @@ export function AppShell({
                                 onClick={() =>
                                 {
                                     setMenuOpen(false);
-                                    logout();
+                                    setConfirmLogout(true);
                                 }}
                             >
                                 <LogOutIcon size={15} />
@@ -213,6 +215,20 @@ export function AppShell({
 
                 <main className="page-container">{children}</main>
             </div>
+
+            <ConfirmDialog
+                open={confirmLogout}
+                title="Log out"
+                message="Are you sure you want to log out of Itanium Slot?"
+                confirmLabel="Log out"
+                danger={false}
+                onConfirm={() =>
+                {
+                    setConfirmLogout(false);
+                    logout();
+                }}
+                onCancel={() => setConfirmLogout(false)}
+            />
         </div>
     );
 }

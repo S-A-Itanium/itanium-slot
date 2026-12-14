@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { AppShell, type NavSection } from './components/AppShell';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { RealtimeProvider } from './context/RealtimeContext';
+import { TimezoneProvider } from './context/TimezoneContext';
 import { AccountsPage } from './pages/AccountsPage';
 import { LoginPage } from './pages/LoginPage';
 import { RequestsPage } from './pages/RequestsPage';
@@ -75,7 +76,9 @@ export default function App()
     return (
         <RealtimeProvider>
             <AuthProvider>
-                <AppRouter />
+                <TimezoneProvider>
+                    <AppRouter />
+                </TimezoneProvider>
             </AuthProvider>
         </RealtimeProvider>
     );

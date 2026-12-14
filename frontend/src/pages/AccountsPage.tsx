@@ -11,12 +11,14 @@ import {
 } from '../components/Icons';
 import { useAuth } from '../context/AuthContext';
 import { useRealtime } from '../context/RealtimeContext';
+import { useTimezone } from '../context/TimezoneContext';
 import {
     ROLE_PLURAL_LABELS,
     USER_ROLES,
     type User,
     type UserRole
 } from '../types/domain';
+import { TIMEZONE_OPTIONS } from '../utils/timezone';
 
 type FormMode =
     | { kind: 'list' }
@@ -27,8 +29,10 @@ export function AccountsPage()
 {
     const { api, user: currentUser, refreshUser } = useAuth();
     const { subscribe } = useRealtime();
+    const { timezone, setTimezone } = useTimezone();
 
     const isSecretary = currentUser?.role === 'Secretary';
+    const isAdmin = currentUser?.role === 'Administrator';
     const managedRoles: readonly UserRole[] = isSecretary
         ? ['Educator', 'Student']
         : USER_ROLES;
@@ -364,6 +368,31 @@ export function AccountsPage()
                     </button>
                 </div>
             </div>
+
+            {isAdmin ? (
+                <div className="card" style={{ marginBottom: 20 }}>
+                    <div className="row-between" style={{ alignItems: 'center' }}>
+                        <div>
+                            <strong className="small">Display Timezone</strong>
+                            <p className="small muted" style={{ margin: '2px 0 0' }}>
+                                All dates and times across the application will be shown in this timezone.
+                            </p>
+                        </div>
+                        <select
+                            className="select"
+                            style={{ width: 'auto', minWidth: 220, padding: '6px 10px' }}
+                            value={timezone}
+                            onChange={(e) => setTimezone(e.target.value)}
+                        >
+                            {TIMEZONE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                </div>
+            ) : null}
 
             {feedback ? (
                 <div className="alert alert-success" style={{ marginBottom: 14 }}>
