@@ -8,6 +8,7 @@ import {
 } from '../constants.js';
 import { prisma, type DbClient } from '../database.js';
 import { HttpError } from '../db-errors.js';
+import { broadcastRealtime } from '../realtime.js';
 import { parsePositiveIntId } from '../utils.js';
 
 type CreateRoomBody = {
@@ -24,12 +25,10 @@ type UpdateRoomBody = {
 
 type CreateInternalBody = {
     name: string;
-    room_id: number;
 };
 
 type UpdateInternalBody = {
     name?: string;
-    room_id?: number;
 };
 
 type CreateExternalBody = {
@@ -62,9 +61,10 @@ const RESOURCE_INCLUDE = {
     room: true,
     internal_resource: {
         include: {
-            room: {
-                include: {
-                    resource: { select: { name: true } }
+            internal_resource_rooms: {
+                select: {
+                    unit_count: true,
+                    out_of_service_count: true
                 }
             }
         }
@@ -89,8 +89,10 @@ function formatResource(
         name: string;
         room: { permission: ResourcePermission; is_out_of_service: boolean } | null;
         internal_resource: {
-            room_id: bigint;
-            room: { resource: { name: string } };
+            internal_resource_rooms: Array<{
+                unit_count: number;
+                out_of_service_count: number;
+            }>;
         } | null;
         external_resource: {
             permission: ResourcePermission;
@@ -119,10 +121,20 @@ function formatResource(
 
     if (row.resource_type === 'InternalResource' && row.internal_resource)
     {
+        const totalUnits = row.internal_resource.internal_resource_rooms.reduce(
+            (sum, r) => sum + r.unit_count,
+            0
+        );
+        const outOfServiceCount =
+            row.internal_resource.internal_resource_rooms.reduce(
+                (sum, r) => sum + r.out_of_service_count,
+                0
+            );
         return {
             ...base,
-            room_id: row.internal_resource.room_id,
-            room_name: row.internal_resource.room.resource.name
+            room_count: row.internal_resource.internal_resource_rooms.length,
+            unit_count: totalUnits,
+            out_of_service_count: outOfServiceCount
         };
     }
 
@@ -200,42 +212,33 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
         if (resource.resource_type === 'Room')
         {
-            const [internalRes, allocations] = await Promise.all([
-                prisma.internal_resource.findMany({
-                    where: { room_id: id },
-                    include: { resource: { select: { id: true, name: true } } },
-                    orderBy: { resource_id: 'asc' }
-                }),
-                prisma.external_resource_room.findMany({
+            const internalAllocs = await (
+                prisma.internal_resource_room.findMany({
                     where: { room_id: id },
                     include: {
-                        external_resource: {
+                        internal_resource: {
                             include: { resource: { select: { name: true } } }
                         }
                     },
-                    orderBy: { external_resource_id: 'asc' }
+                    orderBy: { internal_resource_id: 'asc' }
                 })
-            ]);
+            );
 
             return {
                 ...resource,
-                internal_resources: internalRes.map((ir) => ({
-                    id: ir.resource.id,
-                    name: ir.resource.name
-                })),
-                external_allocations: allocations.map((al) => ({
-                    external_resource_id: al.external_resource_id,
-                    external_resource_name: al.external_resource.resource.name,
+                internal_allocations: internalAllocs.map((al) => ({
+                    internal_resource_id: al.internal_resource_id,
+                    internal_resource_name: al.internal_resource.resource.name,
                     unit_count: al.unit_count,
                     out_of_service_count: al.out_of_service_count
                 }))
             };
         }
 
-        if (resource.resource_type === 'ExternalResource')
+        if (resource.resource_type === 'InternalResource')
         {
-            const allocations = await prisma.external_resource_room.findMany({
-                where: { external_resource_id: id },
+            const allocations = await prisma.internal_resource_room.findMany({
+                where: { internal_resource_id: id },
                 include: {
                     room: {
                         include: { resource: { select: { name: true } } }
@@ -350,6 +353,12 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
             return fetchResource(tx, base.id);
         });
 
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'created',
+            resourceId: created.id
+        });
+
         return reply.code(201).send(created);
     });
 
@@ -370,7 +379,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
 
-        return prisma.$transaction(async (tx) =>
+        const updated = await prisma.$transaction(async (tx) =>
         {
             const existing = await fetchResource(tx, id);
             if (existing.resource_type !== 'Room')
@@ -406,6 +415,14 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
             return fetchResource(tx, id);
         });
+
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'updated',
+            resourceId: id
+        });
+
+        return updated;
     });
 
     app.post<{ Body: CreateInternalBody }>('/api/resources/internal', {
@@ -413,10 +430,9 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
             body: {
                 type: 'object',
                 additionalProperties: false,
-                required: ['name', 'room_id'],
+                required: ['name'],
                 properties: {
-                    name: { type: 'string', minLength: 1, maxLength: 200 },
-                    room_id: { type: 'integer', minimum: 1 }
+                    name: { type: 'string', minLength: 1, maxLength: 200 }
                 }
             }
         }
@@ -435,12 +451,17 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
             await tx.internal_resource.create({
                 data: {
-                    resource_id: base.id,
-                    room_id: BigInt(request.body.room_id)
+                    resource_id: base.id
                 }
             });
 
             return fetchResource(tx, base.id);
+        });
+
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'created',
+            resourceId: created.id
         });
 
         return reply.code(201).send(created);
@@ -453,8 +474,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
                 minProperties: 1,
                 additionalProperties: false,
                 properties: {
-                    name: { type: 'string', minLength: 1, maxLength: 200 },
-                    room_id: { type: 'integer', minimum: 1 }
+                    name: { type: 'string', minLength: 1, maxLength: 200 }
                 }
             }
         }
@@ -462,7 +482,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
 
-        return prisma.$transaction(async (tx) =>
+        const updated = await prisma.$transaction(async (tx) =>
         {
             const existing = await fetchResource(tx, id);
             if (existing.resource_type !== 'InternalResource')
@@ -481,16 +501,16 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
                 });
             }
 
-            if (request.body.room_id !== undefined)
-            {
-                await tx.internal_resource.update({
-                    where: { resource_id: id },
-                    data: { room_id: BigInt(request.body.room_id) }
-                });
-            }
-
             return fetchResource(tx, id);
         });
+
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'updated',
+            resourceId: id
+        });
+
+        return updated;
     });
 
     app.post<{ Body: CreateExternalBody }>('/api/resources/external', {
@@ -533,6 +553,12 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
             return fetchResource(tx, base.id);
         });
 
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'created',
+            resourceId: created.id
+        });
+
         return reply.code(201).send(created);
     });
 
@@ -554,7 +580,7 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
 
-        return prisma.$transaction(async (tx) =>
+        const updated = await prisma.$transaction(async (tx) =>
         {
             const existing = await fetchResource(tx, id);
             if (existing.resource_type !== 'ExternalResource')
@@ -597,12 +623,25 @@ const resourcesRoutes: FastifyPluginAsync = async (app) =>
 
             return fetchResource(tx, id);
         });
+
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'updated',
+            resourceId: id
+        });
+
+        return updated;
     });
 
     app.delete<{ Params: IdParams }>('/api/resources/:id', async (request, reply) =>
     {
         const id = parsePositiveIntId(request.params.id);
         await prisma.resource.delete({ where: { id } });
+        broadcastRealtime({
+            type: 'resources:changed',
+            action: 'deleted',
+            resourceId: id
+        });
         return reply.code(204).send();
     });
 };

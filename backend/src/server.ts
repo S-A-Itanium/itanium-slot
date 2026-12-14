@@ -1,10 +1,17 @@
 import 'dotenv/config';
 
 import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
 import Fastify from 'fastify';
 
 import { checkConnection, prisma } from './database.js';
 import { HttpError, mapDbError } from './db-errors.js';
+import {
+    getServerTimeIso,
+    registerRealtimeClient,
+    startRealtimeHeartbeat,
+    stopRealtimeHeartbeat
+} from './realtime.js';
 import allocationsRoutes from './routes/allocations.js';
 import metaRoutes from './routes/meta.js';
 import reservationsRoutes from './routes/reservations.js';
@@ -23,6 +30,36 @@ const allowedOrigins = [
     ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : [])
 ];
 
+app.setErrorHandler((error: Error & { validation?: unknown }, request, reply) =>
+{
+    if (error instanceof HttpError)
+    {
+        return reply.code(error.statusCode).send({
+            error: error.message,
+            ...(error.details !== undefined ? { details: error.details } : {})
+        });
+    }
+
+    if (error.validation)
+    {
+        return reply.code(400).send({
+            error: 'Invalid request.',
+            details: error.message
+        });
+    }
+
+    const mappedDb = mapDbError(error);
+    if (mappedDb)
+    {
+        return reply.code(mappedDb.statusCode).send(mappedDb.body);
+    }
+
+    request.log.error(error);
+    return reply.code(500).send({
+        error: 'An unexpected server error occurred.'
+    });
+});
+
 await app.register(cors, {
     origin: (origin, cb) =>
     {
@@ -36,6 +73,17 @@ await app.register(cors, {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
 });
+
+await app.register(websocket);
+
+app.get('/ws', { websocket: true }, (socket) =>
+{
+    registerRealtimeClient(socket);
+});
+
+app.get('/api/time', async () => ({
+    serverTime: getServerTimeIso()
+}));
 
 app.addHook('preSerialization', async (_request, _reply, payload) =>
 {
@@ -72,38 +120,9 @@ await app.register(allocationsRoutes);
 await app.register(schedulingRoutes);
 await app.register(reservationsRoutes);
 
-app.setErrorHandler((error: Error & { validation?: unknown }, request, reply) =>
-{
-    if (error instanceof HttpError)
-    {
-        return reply.code(error.statusCode).send({
-            error: error.message,
-            ...(error.details !== undefined ? { details: error.details } : {})
-        });
-    }
-
-    if (error.validation)
-    {
-        return reply.code(400).send({
-            error: 'Invalid request.',
-            details: error.message
-        });
-    }
-
-    const mappedDb = mapDbError(error);
-    if (mappedDb)
-    {
-        return reply.code(mappedDb.statusCode).send(mappedDb.body);
-    }
-
-    request.log.error(error);
-    return reply.code(500).send({
-        error: 'An unexpected server error occurred.'
-    });
-});
-
 app.addHook('onClose', async () =>
 {
+    stopRealtimeHeartbeat();
     await prisma.$disconnect();
 });
 
@@ -112,6 +131,7 @@ const start = async () =>
     try
     {
         await prisma.$connect();
+        startRealtimeHeartbeat();
 
         const port = Number(process.env.PORT ?? 3000);
 

@@ -123,7 +123,7 @@ Press `Ctrl+C` to stop both servers.
 The PostgreSQL schema in `backend/prisma/schema.prisma` and `backend/prisma/migrations/20261213000000_init/migration.sql` models university rooms, internal equipment, loanable external resources, class periods, scheduled periods, reservation requests, and reservations:
 
 - **Users & access:** `app_user` (`Administrator`, `Secretary`, `Educator`, `Student`) and seeded `permission_matrix` rules evaluated via `user_access(user_id, resource_id)`.
-- **Resources & allocations:** `resource` supertype with `room`, `internal_resource`, and `external_resource` subtypes, `external_resource_room` allocations, `resource_capacity(resource_id)`, and `trg_check_allocation` consistency triggers.
+- **Resources & allocations:** `resource` supertype with `room`, `internal_resource`, and `external_resource` subtypes, `resource_capacity(resource_id)`, and `trg_check_allocation` consistency triggers.
 - **Scheduling:** `class_period` with a GiST exclusion constraint preventing overlapping time windows, plus `scheduled_period` calendar dates.
 - **Reservations & approvals:** `reservation_request`, `reservation`, and `reservation_scheduled_period`, guarded by `trg_request_guard`, `trg_request_answered`, `trg_reservation_guard`, `trg_reservation_availability`, `trg_period_guard`, and `trg_period_availability`.
 
@@ -152,7 +152,7 @@ PostgreSQL constraint and trigger errors (`check_violation`, `insufficient_privi
 | PATCH | `/api/users/:id` | Update user fields |
 | DELETE | `/api/users/:id` | Delete a user |
 
-### Resources & Room Allocations
+### Resources
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
@@ -166,9 +166,6 @@ PostgreSQL constraint and trigger errors (`check_violation`, `insufficient_privi
 | POST | `/api/resources/external` | Create an `ExternalResource` |
 | PATCH | `/api/resources/external/:id` | Update an `ExternalResource` |
 | DELETE | `/api/resources/:id` | Delete a resource |
-| GET | `/api/allocations` | List `external_resource_room` allocations |
-| PUT | `/api/allocations/:externalResourceId/rooms/:roomId` | Upsert an external resource room allocation |
-| DELETE | `/api/allocations/:externalResourceId/rooms/:roomId` | Remove an external resource room allocation |
 
 ### Scheduling
 

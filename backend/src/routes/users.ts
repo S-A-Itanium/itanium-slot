@@ -3,7 +3,13 @@ import type { FastifyPluginAsync } from 'fastify';
 import { USER_ROLES, type UserRole } from '../constants.js';
 import { prisma } from '../database.js';
 import { HttpError } from '../db-errors.js';
-import { hashPassword, parsePositiveIntId } from '../utils.js';
+import { broadcastRealtime } from '../realtime.js';
+import { hashPassword, parsePositiveIntId, verifyPassword } from '../utils.js';
+
+type LoginBody = {
+    email: string;
+    password: string;
+};
 
 type CreateUserBody = {
     name: string;
@@ -36,6 +42,48 @@ const USER_PUBLIC_SELECT = {
 
 const usersRoutes: FastifyPluginAsync = async (app) =>
 {
+    app.post<{ Body: LoginBody }>('/api/auth/login', {
+        schema: {
+            body: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['email', 'password'],
+                properties: {
+                    email: { type: 'string', minLength: 1, maxLength: 320 },
+                    password: { type: 'string', minLength: 1, maxLength: 200 }
+                }
+            }
+        }
+    }, async (request) =>
+    {
+        const email = request.body.email.trim();
+        if (!email)
+        {
+            throw new HttpError(400, 'Email cannot be empty.');
+        }
+
+        const user = await prisma.app_user.findFirst({
+            where: {
+                email: {
+                    equals: email,
+                    mode: 'insensitive'
+                }
+            }
+        });
+
+        if (!user || !verifyPassword(request.body.password, user.password_hash))
+        {
+            throw new HttpError(401, 'Invalid email or password.');
+        }
+
+        return {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: user.role
+        };
+    });
+
     app.get<{ Querystring: ListUsersQuery }>('/api/users', {
         schema: {
             querystring: {
@@ -105,6 +153,12 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
             select: USER_PUBLIC_SELECT
         });
 
+        broadcastRealtime({
+            type: 'users:changed',
+            action: 'created',
+            userId: user.id
+        });
+
         return reply.code(201).send(user);
     });
 
@@ -136,7 +190,7 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
             throw new HttpError(400, 'Email cannot be empty.');
         }
 
-        return prisma.app_user.update({
+        const updated = await prisma.app_user.update({
             where: { id },
             data: {
                 ...(request.body.name !== undefined ? { name: request.body.name.trim() } : {}),
@@ -148,12 +202,25 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
             },
             select: USER_PUBLIC_SELECT
         });
+
+        broadcastRealtime({
+            type: 'users:changed',
+            action: 'updated',
+            userId: updated.id
+        });
+
+        return updated;
     });
 
     app.delete<{ Params: IdParams }>('/api/users/:id', async (request, reply) =>
     {
         const id = parsePositiveIntId(request.params.id);
         await prisma.app_user.delete({ where: { id } });
+        broadcastRealtime({
+            type: 'users:changed',
+            action: 'deleted',
+            userId: id
+        });
         return reply.code(204).send();
     });
 };

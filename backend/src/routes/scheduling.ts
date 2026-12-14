@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 
 import { prisma } from '../database.js';
+import { broadcastRealtime } from '../realtime.js';
 import {
     formatDateOnly,
     formatTimeOnly,
@@ -86,6 +87,10 @@ const schedulingRoutes: FastifyPluginAsync = async (app) =>
                 end_time: parseTimeToDate(request.body.end_time)
             }
         });
+        broadcastRealtime({
+            type: 'scheduling:changed',
+            action: 'class_period_created'
+        });
         return reply.code(201).send(mapClassPeriod(created));
     });
 
@@ -93,6 +98,10 @@ const schedulingRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
         await prisma.class_period.delete({ where: { id } });
+        broadcastRealtime({
+            type: 'scheduling:changed',
+            action: 'class_period_deleted'
+        });
         return reply.code(204).send();
     });
 
@@ -150,6 +159,11 @@ const schedulingRoutes: FastifyPluginAsync = async (app) =>
             include: { class_period: true }
         });
 
+        broadcastRealtime({
+            type: 'scheduling:changed',
+            action: 'scheduled_period_created'
+        });
+
         return reply.code(201).send(mapScheduledPeriod(created));
     });
 
@@ -157,6 +171,10 @@ const schedulingRoutes: FastifyPluginAsync = async (app) =>
     {
         const id = parsePositiveIntId(request.params.id);
         await prisma.scheduled_period.delete({ where: { id } });
+        broadcastRealtime({
+            type: 'scheduling:changed',
+            action: 'scheduled_period_deleted'
+        });
         return reply.code(204).send();
     });
 };
