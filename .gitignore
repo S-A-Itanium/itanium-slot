@@ -14,6 +14,7 @@ backend/src/generated/
 
 # Deploy artifacts
 backend-deploy.zip
+frontend-deploy.zip
 .eb-bundle/
 .deploy-temp/
 .deploy-prod-modules/

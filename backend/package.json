@@ -23,6 +23,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/pg": "^8.15.5",
+    "@types/ws": "^8.18.2",
     "prisma": "^7.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0"

@@ -79,18 +79,14 @@ if ($sevenZip) {
     & $sevenZip a -tzip $OutputZip . -mx=1 | Select-String "^(7-Zip|Adding|Error)" | Write-Host
     Pop-Location
 } else {
-    Write-Host "      Usando Compress-Archive (puede tardar varios minutos con Prisma)..." -ForegroundColor DarkGray
-    Push-Location $BundleDir
-    # Compress-Archive no soporta paths relativos bien desde subdirectorios;
-    # usamos el shell COM de Windows que maneja mejor volumenes grandes
-    $shell = New-Object -ComObject Shell.Application
-    $zipFile = $shell.NameSpace($OutputZip)
-
-    # Crear el ZIP vacio primero
-    $emptyZip = [System.IO.Compression.ZipFile]
+    Write-Host "      Usando ZipFile..." -ForegroundColor DarkGray
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($BundleDir, $OutputZip, [System.IO.Compression.CompressionLevel]::Fastest, $false)
-    Pop-Location
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $BundleDir,
+        $OutputZip,
+        [System.IO.Compression.CompressionLevel]::Fastest,
+        $false
+    )
 }
 
 if (-not (Test-Path $OutputZip)) { Write-Error "ZIP no generado."; exit 1 }
@@ -103,5 +99,10 @@ Remove-Item $BundleDir -Recurse -Force 2>&1 | Out-Null
 Write-Host "      OK" -ForegroundColor Green
 
 Write-Host ""
-Write-Host "=== Listo. Sube backend-deploy.zip a Elastic Beanstalk. ===" -ForegroundColor Cyan
+Write-Host "=== Listo. ===" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "Pasos siguientes:" -ForegroundColor White
+Write-Host "  1. Abre Elastic Beanstalk -> tu environment" -ForegroundColor DarkGray
+Write-Host "  2. Click en 'Cargar e implementar'" -ForegroundColor DarkGray
+Write-Host "  3. Sube backend-deploy.zip" -ForegroundColor DarkGray
 Write-Host ""
