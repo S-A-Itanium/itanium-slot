@@ -52,6 +52,15 @@ function mapRawPgFields(pgErr: PgErrorLike): MappedError | null
         };
     }
 
+    // Deleting something that is still in use
+    if (code === '23001' || (code === '23503' && message.startsWith('update or delete on table')))
+    {
+        return {
+            statusCode: 409,
+            body: { error: 'This item is still in use and cannot be deleted.', code, constraint }
+        };
+    }
+
     if (code === '23503')
     {
         const isReferenced = Boolean(detail?.includes('is still referenced'));
@@ -63,9 +72,20 @@ function mapRawPgFields(pgErr: PgErrorLike): MappedError | null
 
     if (code === '23514')
     {
-        const isConflict =
-            message.includes('not available') ||
-            message.includes('already been answered');
+        if (message.includes('Only a Secretary'))
+        {
+            return { statusCode: 403, body: { error: message, code } };
+        }
+
+        // The request is well formed but clashes with the current state
+        const isConflict = [
+            'not available',
+            'already been answered',
+            'too few units',
+            'answered request',
+            'after a request is answered',
+            'do not match its totals'
+        ].some((text) => message.includes(text));
 
         return {
             statusCode: isConflict ? 409 : 400,
@@ -73,13 +93,13 @@ function mapRawPgFields(pgErr: PgErrorLike): MappedError | null
         };
     }
 
-    if (
-        code === '23502' ||
-        code === '22P02' ||
-        code === '22007' ||
-        code === '22008' ||
-        code === '22003'
-    )
+    // Serialization failure, deadlock, lock not available: safe to retry
+    if (code === '40001' || code === '40P01' || code === '55P03')
+    {
+        return { statusCode: 409, body: { error: 'Someone else changed this at the same time. Try again.', code } };
+    }
+
+    if (code === '23502' || code === 'P0001' || code?.startsWith('22'))
     {
         return {
             statusCode: 400,
@@ -131,8 +151,31 @@ function extractDriverError(meta: Record<string, unknown> | undefined): PgErrorL
     return null;
 }
 
+const COGNITO_STATUS: Record<string, number> = {
+    UsernameExistsException: 409,
+    AliasExistsException: 409,
+    InvalidPasswordException: 400,
+    InvalidParameterException: 400,
+    UserNotFoundException: 404,
+    TooManyRequestsException: 429,
+    LimitExceededException: 429
+};
+
 export function mapDbError(error: unknown): MappedError | null
 {
+    const { name, message, cause } = error as Error & {
+        cause?: { originalCode?: string; originalMessage?: string };
+    };
+    if (COGNITO_STATUS[name])
+    {
+        return { statusCode: COGNITO_STATUS[name], body: { error: message, code: name } };
+    }
+    // Errors raised at COMMIT reach us without the Prisma wrapper
+    if (name === 'DriverAdapterError' && cause?.originalMessage)
+    {
+        return mapRawPgFields({ code: cause.originalCode, message: cause.originalMessage });
+    }
+
     if (error instanceof DatabaseError)
     {
         return mapRawPgFields({
@@ -153,6 +196,16 @@ export function mapDbError(error: unknown): MappedError | null
             {
                 return mapped;
             }
+        }
+
+        if (error.code === 'P2000' || error.code === 'P2020')
+        {
+            return { statusCode: 400, body: { error: 'A value is out of range or too long.', code: error.code } };
+        }
+
+        if (error.code === 'P2034')
+        {
+            return { statusCode: 409, body: { error: 'Someone else changed this at the same time. Try again.', code: error.code } };
         }
 
         if (error.code === 'P2002')

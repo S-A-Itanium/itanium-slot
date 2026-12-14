@@ -281,14 +281,14 @@ export function AccountsPage()
                         <label className="field">
                             <span className="field-label">
                                 {isCreate
-                                    ? 'Password'
-                                    : 'New Password (leave blank to keep current)'}
+                                    ? 'Temporary password'
+                                    : 'New temporary password (leave blank to keep current)'}
                             </span>
                             <input
                                 className="input"
                                 type="password"
                                 required={isCreate}
-                                minLength={isCreate ? 4 : undefined}
+                                minLength={8}
                                 maxLength={200}
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}

@@ -98,15 +98,6 @@ export function CreateReservationWizard({
                 if (user?.role === 'Administrator')
                 {
                     setAllUsers(usersList);
-                    const firstBookable = usersList.find(
-                        (u) => u.role !== 'Administrator'
-                    );
-                    if (firstBookable)
-                    {
-                        setOnBehalfUserId((prev) =>
-                            prev === user.id ? firstBookable.id : prev
-                        );
-                    }
                 }
             }
             catch (err)
@@ -237,10 +228,7 @@ export function CreateReservationWizard({
             {
                 map.set(res.id, {
                     kind: 'NO_PERMISSION',
-                    reason:
-                        effectiveUser.role === 'Administrator'
-                            ? 'Select a Secretary, Educator, or Student user above to book on their behalf.'
-                            : `Your role (${effectiveUser.role}) cannot reserve or request this resource.`
+                    reason: `Your role (${effectiveUser.role}) cannot reserve or request this resource.`
                 });
                 continue;
             }
@@ -643,7 +631,7 @@ export function CreateReservationWizard({
                                             >
                                                 {allUsers.map((u) => (
                                                     <option key={u.id} value={u.id}>
-                                                        {u.name} ({u.role})
+                                                        {u.id === user.id ? `${u.name} (yourself)` : `${u.name} (${u.role})`}
                                                     </option>
                                                 ))}
                                             </select>

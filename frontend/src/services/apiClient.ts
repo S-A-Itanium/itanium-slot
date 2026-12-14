@@ -1,3 +1,4 @@
+import { getAccessToken, SESSION_EXPIRED } from './cognito';
 import type {
     ClassPeriod,
     InternalAllocation,
@@ -124,6 +125,12 @@ async function request<T>(
         serializedBody = JSON.stringify(options.body);
     }
 
+    const token = await getAccessToken();
+    if (token)
+    {
+        headers.Authorization = `Bearer ${token}`;
+    }
+
     let response: Response;
     try
     {
@@ -160,6 +167,11 @@ async function request<T>(
         }
     }
 
+    if (response.status === 401 && token)
+    {
+        window.dispatchEvent(new Event(SESSION_EXPIRED));
+    }
+
     if (!response.ok)
     {
         const rawMessage =
@@ -191,11 +203,7 @@ export function createApiClient(baseUrl: string = DEFAULT_API_URL)
         getPermissionMatrix: () =>
             request<PermissionMatrixRow[]>(baseUrl, '/api/permission-matrix'),
 
-        login: (email: string, password: string) =>
-            request<User>(baseUrl, '/api/auth/login', {
-                method: 'POST',
-                body: { email, password }
-            }),
+        getMe: () => request<User>(baseUrl, '/api/me'),
 
         listUsers: (role?: UserRole) =>
             request<User[]>(

@@ -1,15 +1,13 @@
 import type { FastifyPluginAsync } from 'fastify';
 
+import { randomBytes } from 'node:crypto';
+
+import { createAccount, deleteAccount, setEmail, setPassword } from '../cognito.js';
 import { USER_ROLES, type UserRole } from '../constants.js';
 import { prisma } from '../database.js';
 import { HttpError } from '../db-errors.js';
 import { broadcastRealtime } from '../realtime.js';
-import { hashPassword, parsePositiveIntId, verifyPassword } from '../utils.js';
-
-type LoginBody = {
-    email: string;
-    password: string;
-};
+import { parsePositiveIntId } from '../utils.js';
 
 type CreateUserBody = {
     name: string;
@@ -42,47 +40,12 @@ const USER_PUBLIC_SELECT = {
 
 const usersRoutes: FastifyPluginAsync = async (app) =>
 {
-    app.post<{ Body: LoginBody }>('/api/auth/login', {
-        schema: {
-            body: {
-                type: 'object',
-                additionalProperties: false,
-                required: ['email', 'password'],
-                properties: {
-                    email: { type: 'string', minLength: 1, maxLength: 320 },
-                    password: { type: 'string', minLength: 1, maxLength: 200 }
-                }
-            }
-        }
-    }, async (request) =>
-    {
-        const email = request.body.email.trim();
-        if (!email)
-        {
-            throw new HttpError(400, 'Email cannot be empty.');
-        }
-
-        const user = await prisma.app_user.findFirst({
-            where: {
-                email: {
-                    equals: email,
-                    mode: 'insensitive'
-                }
-            }
-        });
-
-        if (!user || !verifyPassword(request.body.password, user.password_hash))
-        {
-            throw new HttpError(401, 'Invalid email or password.');
-        }
-
-        return {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role
-        };
-    });
+    app.get('/api/me', async (request) =>
+        prisma.app_user.findUniqueOrThrow({
+            where: { id: request.actor.id },
+            select: USER_PUBLIC_SELECT
+        })
+    );
 
     app.get<{ Querystring: ListUsersQuery }>('/api/users', {
         schema: {
@@ -97,7 +60,13 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
     }, async (request) =>
     {
         return prisma.app_user.findMany({
-            where: request.query.role ? { role: request.query.role } : undefined,
+            where: {
+                AND: [
+                    request.query.role ? { role: request.query.role } : {},
+                    // Secretaries only see the accounts they manage
+                    request.actor.role === 'Secretary' ? { role: { in: ['Educator', 'Student'] } } : {}
+                ]
+            },
             select: USER_PUBLIC_SELECT,
             orderBy: { id: 'asc' }
         });
@@ -128,7 +97,7 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
                 properties: {
                     name: { type: 'string', minLength: 1, maxLength: 200 },
                     email: { type: 'string', minLength: 3, maxLength: 320 },
-                    password: { type: 'string', minLength: 4, maxLength: 200 },
+                    password: { type: 'string', minLength: 8, maxLength: 200 },
                     role: { type: 'string', enum: [...USER_ROLES] }
                 }
             }
@@ -143,15 +112,17 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
             throw new HttpError(400, 'Name and email cannot be empty.');
         }
 
-        const user = await prisma.app_user.create({
-            data: {
-                name,
-                email,
-                password_hash: hashPassword(request.body.password),
-                role: request.body.role
-            },
-            select: USER_PUBLIC_SELECT
-        });
+        // A duplicate email fails on the insert, before Cognito is touched
+        const user = await prisma.$transaction(async (tx) =>
+        {
+            const row = await tx.app_user.create({
+                data: { name, email, role: request.body.role },
+                select: USER_PUBLIC_SELECT
+            });
+            const sub = await createAccount(email, request.body.password);
+            await tx.app_user.update({ where: { id: row.id }, data: { cognito_sub: sub } });
+            return row;
+        }, { timeout: 15_000 });
 
         broadcastRealtime({
             type: 'users:changed',
@@ -171,7 +142,7 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
                 properties: {
                     name: { type: 'string', minLength: 1, maxLength: 200 },
                     email: { type: 'string', minLength: 3, maxLength: 320 },
-                    password: { type: 'string', minLength: 4, maxLength: 200 },
+                    password: { type: 'string', minLength: 8, maxLength: 200 },
                     role: { type: 'string', enum: [...USER_ROLES] }
                 }
             }
@@ -190,18 +161,33 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
             throw new HttpError(400, 'Email cannot be empty.');
         }
 
-        const updated = await prisma.app_user.update({
-            where: { id },
-            data: {
-                ...(request.body.name !== undefined ? { name: request.body.name.trim() } : {}),
-                ...(request.body.email !== undefined ? { email: request.body.email.trim() } : {}),
-                ...(request.body.password !== undefined
-                    ? { password_hash: hashPassword(request.body.password) }
-                    : {}),
-                ...(request.body.role !== undefined ? { role: request.body.role } : {})
-            },
-            select: USER_PUBLIC_SELECT
-        });
+        const { name, password, role } = request.body;
+        const email = request.body.email?.trim();
+
+        const updated = await prisma.$transaction(async (tx) =>
+        {
+            const before = await tx.app_user.findUniqueOrThrow({ where: { id } });
+            const row = await tx.app_user.update({
+                where: { id },
+                data: { name: name?.trim(), email, role },
+                select: USER_PUBLIC_SELECT
+            });
+
+            let sub = before.cognito_sub;
+            if (sub && email && email !== before.email) await setEmail(sub, email);
+            if (password !== undefined)
+            {
+                // Someone else's password is temporary; your own stays
+                const permanent = id === request.actor.id;
+                if (!sub)
+                {
+                    sub = await createAccount(row.email, `Tmp-${randomBytes(12).toString('base64url')}7a`);
+                    await tx.app_user.update({ where: { id }, data: { cognito_sub: sub } });
+                }
+                await setPassword(sub, password, permanent);
+            }
+            return row;
+        }, { timeout: 15_000 });
 
         broadcastRealtime({
             type: 'users:changed',
@@ -215,7 +201,12 @@ const usersRoutes: FastifyPluginAsync = async (app) =>
     app.delete<{ Params: IdParams }>('/api/users/:id', async (request, reply) =>
     {
         const id = parsePositiveIntId(request.params.id);
-        await prisma.app_user.delete({ where: { id } });
+        await prisma.$transaction(async (tx) =>
+        {
+            // Fails with 409 if the user still has reservations
+            const row = await tx.app_user.delete({ where: { id } });
+            if (row.cognito_sub) await deleteAccount(row.cognito_sub);
+        }, { timeout: 15_000 });
         broadcastRealtime({
             type: 'users:changed',
             action: 'deleted',

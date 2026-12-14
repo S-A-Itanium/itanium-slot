@@ -8,14 +8,17 @@
     "build": "prisma generate && tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "db:generate": "prisma generate",
+    "users": "node dist/scripts/users.js",
     "db:migrate": "prisma migrate deploy",
     "db:studio": "prisma studio"
   },
   "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1189.0",
     "@fastify/cors": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
     "@prisma/adapter-pg": "^7.0.0",
     "@prisma/client": "^7.0.0",
+    "aws-jwt-verify": "^5.2.1",
     "dotenv": "^16.4.7",
     "fastify": "^5.0.0",
     "pg": "^8.16.3"
@@ -23,6 +26,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/pg": "^8.15.5",
+    "@types/ws": "^8.18.2",
     "prisma": "^7.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0"

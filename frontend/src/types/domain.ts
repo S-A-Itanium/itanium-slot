@@ -287,6 +287,7 @@ export function getAccessForRole(
     role: UserRole
 ): AccessLevel | null
 {
+    if (role === 'Administrator') return 'DIRECT';
     const match = matrix.find((r) => r.permission === permission && r.role === role);
     return match ? match.access : null;
 }
