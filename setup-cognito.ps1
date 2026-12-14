@@ -125,7 +125,8 @@ function Update-ClientAuthFlows([string]$PoolId, [string]$ClientId)
 
     # Guard: a client with a secret requires SECRET_HASH on every auth call.
     # The frontend cannot compute that hash, so we must warn and stop.
-    if (-not [string]::IsNullOrEmpty($client.ClientSecret))
+    $clientSecret = if ($client.PSObject.Properties['ClientSecret']) { $client.ClientSecret } else { $null }
+    if (-not [string]::IsNullOrEmpty($clientSecret))
     {
         Write-Host ''
         Write-Host '  ERROR  The app client has a client secret.' -ForegroundColor Red
