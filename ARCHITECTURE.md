@@ -257,7 +257,7 @@ sequenceDiagram
     API->>DB: busca app_user por cognito_sub
     DB-->>API: id y rol
     API-->>SPA: perfil de la cuenta
-    Note over SPA,C: Antes de que venza, el frontend renueva el token<br/>con REFRESH_TOKEN_AUTH; si falla, cierra la sesión
+    Note over SPA,C: Antes de que venza, el frontend renueva el token con REFRESH_TOKEN_AUTH. si falla, cierra la sesión
 ```
 
 - **Identidad:** cada fila de `app_user` se enlaza con Cognito mediante `cognito_sub`. El correo también se guarda en la base.
