@@ -296,7 +296,7 @@ export function AccountsPage()
                                 maxLength={200}
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
-                                placeholder={isCreate ? 'Minimum 4 characters' : '••••••••'}
+                                placeholder={isCreate ? 'Minimum 8 characters' : '••••••••'}
                             />
                         </label>
 

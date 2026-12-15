@@ -1,6 +1,11 @@
 # setup-db.ps1
 # Aplica las migraciones de Prisma contra RDS y crea el primer usuario administrador.
-# Uso: .\setup-db.ps1 -Email tu@email.com -Name "Tu Nombre"
+#
+# Uso normal (base de datos ya existente con datos):
+#   .\setup-db.ps1 -Email tu@email.com -Name "Tu Nombre"
+#
+# Uso con reset (borra todo y recrea el schema desde cero — solo cuando no hay datos que conservar):
+#   .\setup-db.ps1 -Email tu@email.com -Name "Tu Nombre" -Reset
 #
 # Requisitos:
 #   - backend/.env apuntando a RDS con DATABASE_URL, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID y AWS_REGION
@@ -10,7 +15,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Email,
-    [Parameter(Mandatory)][string]$Name
+    [Parameter(Mandatory)][string]$Name,
+    [switch]$Reset
 )
 
 Set-StrictMode -Version Latest
@@ -25,6 +31,11 @@ function Write-Info([string]$text) { Write-Host "  >>  $text" -ForegroundColor D
 
 Write-Host ""
 Write-Host "=== DB Setup ===" -ForegroundColor Cyan
+if ($Reset) {
+    Write-Host "  MODO RESET: se borraran todas las tablas y se recreara el schema." -ForegroundColor Red
+    Write-Host "  Presiona Ctrl+C en los proximos 5 segundos para cancelar..." -ForegroundColor Yellow
+    Start-Sleep -Seconds 5
+}
 
 # ── 1. Verificar que existe backend/.env ──────────────────────────────────────
 Write-Step "[1/4] Verificando backend/.env..."
@@ -50,28 +61,57 @@ if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error "Build fallido."; exit 1 }
 Pop-Location
 Write-Ok "Build completado."
 
-# ── 3. Aplicar migraciones ────────────────────────────────────────────────────
-Write-Step "[3/4] Aplicando migraciones en RDS..."
+# ── 3. Aplicar schema ─────────────────────────────────────────────────────────
+Write-Step "[3/4] Aplicando schema en RDS..."
 Push-Location $BackendDir
 
-# Marcar las migraciones anteriores como aplicadas (por si no están registradas)
-# Estas son migraciones de baseline con SQL vacío: se registran sin ejecutarlas.
-$baselines = @(
-    "20261212031429_init",
-    "20261213000000_init",
-    "20261213180000_internal_resource_room",
-    "20261213220000_unlink_external_resources_from_rooms",
-    "20261213230000_booking_id"
-)
-foreach ($m in $baselines) {
-    npx prisma migrate resolve --applied $m 2>&1 | Out-Null
+if ($Reset) {
+    # Reset completo: borra todo y recrea el schema desde schema.prisma
+    Write-Info "Ejecutando prisma db push --force-reset..."
+    npx prisma db push --force-reset
+    if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error "prisma db push fallido."; exit 1 }
+    Write-Info "Marcando todas las migraciones como aplicadas..."
+    $allMigrations = @(
+        "20261212031429_init",
+        "20261213000000_init",
+        "20261213180000_internal_resource_room",
+        "20261213220000_unlink_external_resources_from_rooms",
+        "20261213230000_booking_id",
+        "20261214193847_init"
+    )
+    foreach ($m in $allMigrations) {
+        npx prisma migrate resolve --applied $m 2>&1 | Out-Null
+    }
+    # No correr migrate deploy — el schema ya esta aplicado por db push
+} else {
+    # Modo normal: registra baselines y aplica migraciones pendientes
+    Write-Info "Registrando baselines..."
+    $baselines = @(
+        "20261212031429_init",
+        "20261213000000_init",
+        "20261213180000_internal_resource_room",
+        "20261213220000_unlink_external_resources_from_rooms",
+        "20261213230000_booking_id"
+    )
+    foreach ($m in $baselines) {
+        npx prisma migrate resolve --applied $m 2>&1 | Out-Null
+    }
+    Write-Info "Ejecutando prisma migrate deploy..."
+    npx prisma migrate deploy
+    if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error "prisma migrate deploy fallido."; exit 1 }
 }
 
-# Aplicar las migraciones con SQL que aún no estén aplicadas
-Write-Info "Ejecutando prisma migrate deploy..."
-npx prisma migrate deploy
-if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Error "prisma migrate deploy fallido."; exit 1 }
-Write-Ok "Migraciones aplicadas."
+# Ajustes de esquema aplicados en ambos modos (idempotentes)
+Write-Info "Aplicando ajustes de esquema..."
+$schemaFixes = @(
+    "ALTER TABLE app_user ADD COLUMN IF NOT EXISTS cognito_sub TEXT UNIQUE;",
+    "ALTER TABLE app_user ALTER COLUMN password_hash DROP NOT NULL;",
+    "INSERT INTO permission_matrix (permission, role, access) VALUES ('DirectAll','Administrator','DIRECT'),('DirectAll','Secretary','DIRECT'),('DirectAll','Educator','DIRECT'),('DirectAll','Student','DIRECT'),('StaffDirect_StudentReq','Administrator','DIRECT'),('StaffDirect_StudentReq','Secretary','DIRECT'),('StaffDirect_StudentReq','Educator','DIRECT'),('StaffDirect_StudentReq','Student','REQUEST'),('StaffDirectOnly','Administrator','DIRECT'),('StaffDirectOnly','Secretary','DIRECT'),('StaffDirectOnly','Educator','DIRECT'),('SecDirect_AllReq','Administrator','DIRECT'),('SecDirect_AllReq','Secretary','DIRECT'),('SecDirect_AllReq','Educator','REQUEST'),('SecDirect_AllReq','Student','REQUEST'),('SecDirect_EduReq','Administrator','DIRECT'),('SecDirect_EduReq','Secretary','DIRECT'),('SecDirect_EduReq','Educator','REQUEST'),('SecDirectOnly','Administrator','DIRECT'),('SecDirectOnly','Secretary','DIRECT') ON CONFLICT (permission, role) DO UPDATE SET access = EXCLUDED.access;"
+)
+foreach ($sql in $schemaFixes) {
+    $sql | npx prisma db execute --stdin 2>&1 | Out-Null
+}
+Write-Ok "Schema aplicado."
 
 Pop-Location
 
@@ -86,13 +126,12 @@ if ($LASTEXITCODE -ne 0) {
 }
 Pop-Location
 
-# Mostrar solo la linea con la contraseña temporal
 $passwordLine = $output | Where-Object { $_ -match "temporary password" }
 Write-Host ""
 Write-Host "  Usuario creado:" -ForegroundColor White
 Write-Host "  $passwordLine" -ForegroundColor Yellow
 Write-Host ""
-Write-Host "  Guardá esa contraseña. Te va a pedir cambiarla en el primer login." -ForegroundColor DarkGray
+Write-Host "  Guarda esa contraseña. Te va a pedir cambiarla en el primer login." -ForegroundColor DarkGray
 
 Write-Host ""
 Write-Host "=== Listo. ===" -ForegroundColor Cyan
