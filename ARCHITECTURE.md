@@ -549,7 +549,7 @@ El paso 0 solo es necesario la primera vez (o para corregir el cliente de Cognit
 
 Las migraciones se aplican a mano con `npm run db:migrate` apuntando a la base correspondiente. En producción se ejecutan **antes** de subir una nueva versión del backend.
 
-Para configurar una base de datos nueva desde cero (primer despliegue o máquina nueva), `setup-db.ps1` automatiza los pasos: registra las migraciones existentes como aplicadas, aplica las pendientes y crea el primer usuario administrador en Cognito y en la base.
+Para configurar una base de datos nueva desde cero (primer despliegue o máquina nueva), `setup-db.ps1` automatiza los pasos: aplica el schema, registra las migraciones existentes, carga las funciones y triggers de PostgreSQL, llena la `permission_matrix` y crea el primer usuario administrador en Cognito y en la base. Usar `-Reset` para borrar y recrear desde cero cuando no hay datos que conservar.
 
 ---
 

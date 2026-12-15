@@ -298,6 +298,11 @@ export function AccountsPage()
                                 onChange={(e) => setPassword(e.target.value)}
                                 placeholder={isCreate ? 'Minimum 8 characters' : '••••••••'}
                             />
+                            {isCreate && password.length > 0 && password.length < 8 ? (
+                                <span className="field-hint field-hint-error">
+                                    At least 8 characters required ({password.length}/8)
+                                </span>
+                            ) : null}
                         </label>
 
                         <label className="field">

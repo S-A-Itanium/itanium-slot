@@ -217,10 +217,14 @@ Después, en la consola de Amplify, ve a *Deployments → Create deployment*, el
 **6. Primer administrador.** Apunta `backend/.env` a RDS (descomenta el bloque RDS, comenta el bloque Docker local), asegúrate de que las credenciales de AWS estén activas (`aws login`) y ejecuta:
 
 ```powershell
+# Primera vez, base de datos vacía:
+.\setup-db.ps1 -Email tu.correo@universidad.edu -Name "Tu Nombre" -Reset
+
+# Base de datos ya existente con datos:
 .\setup-db.ps1 -Email tu.correo@universidad.edu -Name "Tu Nombre"
 ```
 
-El script registra las migraciones existentes como aplicadas, aplica las pendientes y crea el primer administrador en Cognito y en la base. Imprime una **contraseña temporal** válida 30 días; al iniciar sesión por primera vez la aplicación pedirá elegir una propia. Si existen cuentas anteriores a Cognito, vincúlalas con `npm run users --workspace backend -- import`. Cuando termines, vuelve a dejar el bloque Docker local activo en `backend/.env`.
+El script aplica el schema, registra las migraciones, carga las funciones y triggers de PostgreSQL, llena la `permission_matrix` y crea el primer administrador en Cognito y en la base. Imprime una **contraseña temporal** válida 30 días; al iniciar sesión por primera vez la aplicación pedirá elegir una propia. Si existen cuentas anteriores a Cognito, vincúlalas con `npm run users --workspace backend -- import`. Cuando termines, vuelve a dejar el bloque Docker local activo en `backend/.env`.
 
 ### Actualizar producción
 
@@ -251,7 +255,7 @@ El script registra las migraciones existentes como aplicadas, aplica las pendien
 | `.\deploy-amplify.ps1` | Compila el frontend y genera `frontend-deploy.zip` para Amplify |
 | `.\setup-cognito.ps1` | Despliega el User Pool de Cognito, verifica los flujos de autenticación y actualiza los archivos `.env` |
 | `.\setup-cognito.ps1 -FixClientOnly` | Solo corrige los flujos de autenticación del cliente existente (soluciona el error 400 en el login) |
-| `.\setup-db.ps1 -Email <correo> -Name "<nombre>"` | Registra el baseline de migraciones en RDS y crea el primer administrador |
+| `.\setup-db.ps1 -Email <correo> -Name "<nombre>"` | Aplica schema, funciones, triggers, `permission_matrix` y crea el primer administrador. Agregar `-Reset` para borrar y recrear la base desde cero |
 
 ## Solución de problemas
 

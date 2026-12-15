@@ -132,12 +132,14 @@ After running `.\setup-cognito.ps1`, do the following once:
 Point `backend/.env` at RDS (uncomment the RDS block, comment the local Docker block), then run:
 
 ```powershell
+# First deploy, empty database:
+.\setup-db.ps1 -Email tu@email.com -Name "Tu Nombre" -Reset
+
+# Database already exists with data:
 .\setup-db.ps1 -Email tu@email.com -Name "Tu Nombre"
 ```
 
-The script applies all migrations, registers any that were previously tracked as a baseline,
-and creates the first administrator. It prints a temporary password valid for 30 days; the app
-will ask the user to choose a permanent one on first login.
+The script applies the schema, registers migration baselines, loads all PostgreSQL functions, triggers and constraints, seeds the `permission_matrix`, and creates the first administrator. It prints a temporary password valid for 30 days; the app will ask the user to choose a permanent one on first login.
 
 ---
 

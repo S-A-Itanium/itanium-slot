@@ -111,6 +111,10 @@ $schemaFixes = @(
 foreach ($sql in $schemaFixes) {
     $sql | npx prisma db execute --stdin 2>&1 | Out-Null
 }
+
+# Aplicar funciones, triggers y restricciones desde seed.sql
+Write-Info "Aplicando funciones y triggers desde seed.sql..."
+npx prisma db execute --file prisma/seed.sql 2>&1 | Out-Null
 Write-Ok "Schema aplicado."
 
 Pop-Location
